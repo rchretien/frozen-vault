@@ -1223,6 +1223,45 @@ dd {
   gap: 0.45rem;
 }
 
+.expiry-date-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  max-width: 20rem;
+}
+
+.expiry-date-picker {
+  position: relative;
+}
+
+.expiry-date-picker .secondary-button {
+  width: 3rem;
+  height: 100%;
+}
+
+.expiry-date-picker:focus-within .secondary-button {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Keep the native date control tappable on browsers without showPicker(). */
+.expiry-date-picker input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.expiry-date-picker input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  cursor: pointer;
+}
+
 [data-product-name-field] {
   position: relative;
 }
@@ -1785,6 +1824,10 @@ dd {
   margin-top: 0.15rem;
   font-size: 0.95rem;
   line-height: 1.25;
+}
+
+.expiry-sticker time {
+  white-space: nowrap;
 }
 
 .expiry-sticker.expired {

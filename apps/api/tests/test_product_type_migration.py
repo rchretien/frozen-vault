@@ -7,6 +7,7 @@ from types import ModuleType
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 
 
 def _load_migration() -> ModuleType:
@@ -81,3 +82,41 @@ def test_downgrade_remaps_detailed_types_before_removing_them() -> None:
 
     assert remaining_types == {"meat 🥩", "poultry 🍗", "fish 🐟"}
     assert product_types == ["meat 🥩", "poultry 🍗", "fish 🐟"]
+
+
+def test_haddock_migration_seeds_existing_database_and_preserves_products_on_downgrade() -> None:
+    """Add the type to an older database and preserve items when removing it."""
+    scripts = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "alembic"))
+    previous_head = "14f7513a2c8d"
+    migration = scripts.get_revision("6dc8332aad90")
+    assert migration is not None
+    engine = sa.create_engine("sqlite://")
+
+    with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+        for revision in reversed(list(scripts.iterate_revisions(previous_head, "base"))):
+            revision.module.upgrade()
+        # The initial revision seeds current enums, unlike a database created before Haddock.
+        connection.execute(sa.text("DELETE FROM product_type WHERE name = 'haddock 🐟'"))
+
+        migration.module.upgrade()
+        haddock = connection.scalar(
+            sa.text("SELECT id FROM product_type WHERE name = 'haddock 🐟'")
+        )
+        assert haddock is not None
+        connection.execute(
+            sa.text(
+                "INSERT INTO product "
+                "(name, description, quantity, unit, product_type_id, product_location_id) "
+                "VALUES ('Haddock fillet', '', 1, 'pieces', :haddock, 1)"
+            ),
+            {"haddock": haddock},
+        )
+
+        migration.module.downgrade()
+        names = connection.execute(
+            sa.text(
+                "SELECT product.name, product_type.name FROM product "
+                "JOIN product_type ON product.product_type_id = product_type.id"
+            )
+        )
+        assert names.all() == [("Haddock fillet", "fish 🐟")]
