@@ -17,6 +17,7 @@ from frozen_vault_backend.orm.enums.base_enums import (
 )
 from frozen_vault_backend.orm.models.db_models import Product
 
+
 def _html_form_payload(**overrides: Any) -> dict[str, str]:
     """Build form-urlencoded data for the mobile HTML forms."""
     payload = {
