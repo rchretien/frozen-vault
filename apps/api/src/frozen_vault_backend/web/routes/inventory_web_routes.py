@@ -1,6 +1,7 @@
 """Server-rendered inventory routes for the mobile web UI."""
 
-from datetime import datetime
+import re
+from datetime import date, datetime
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
@@ -29,13 +30,14 @@ from frozen_vault_backend.orm.schemas.product_schemas import (
     ProductRead,
     ProductUpdate,
 )
-from frozen_vault_backend.web.templating import expiry_status, format_date_input, templates
+from frozen_vault_backend.web.templating import expiry_status, format_date_display, templates
 
 inventory_web_router = APIRouter(include_in_schema=False)
 
 DEFAULT_LIMIT = 10
 LIMIT_STEP = 10
 FORM_ERROR_FLASH = "Product could not be saved. Check the highlighted fields and try again."
+DATE_INPUT_ERROR = "Enter a valid date in DD/MM/YYYY format."
 SORT_OPTIONS = {
     "newest": (OrderByEnum.ID, False),
     "expiry": (OrderByEnum.EXPIRY_DATE, True),
@@ -324,7 +326,7 @@ def _form_data_from_product(product: ProductRead) -> dict[str, str]:
         "quantity": str(product.quantity),
         "unit": product.unit.value,
         "expiry_date": product.expiry_date.isoformat(),
-        "expiry_date_date": format_date_input(product.expiry_date),
+        "expiry_date_date": format_date_display(product.expiry_date),
         "product_location": product.product_location.value,
         "product_type": product.product_type.value,
     }
@@ -338,6 +340,7 @@ def _render_form_page(
     action_url: str,
     form_data: dict[str, str],
     errors: dict[str, str] | None = None,
+    expiry_warning: bool = False,
     active_nav: str = "add",
     return_to: str | None = None,
 ) -> HTMLResponse:
@@ -356,6 +359,7 @@ def _render_form_page(
             "action_url": action_url,
             "form_data": form_data,
             "errors": form_errors,
+            "expiry_warning": expiry_warning,
             "is_edit": action_verb == "Update",
             "active_nav": active_nav,
             "return_to": _safe_return_to(return_to, fallback="/web/inventory"),
@@ -475,12 +479,16 @@ def _product_from_form(
 
 
 def _coalesce_expiry_date(*, expiry_date: str, expiry_date_date: str) -> str:
-    """Build a datetime value from a date-only web form input."""
-    if expiry_date.strip():
-        return expiry_date
-    if not expiry_date_date.strip():
-        return ""
-    return f"{expiry_date_date.strip()}T23:59:59"
+    """Validate a web date and keep support for existing ISO form submissions."""
+    date_value = expiry_date_date.strip()
+    if not date_value:
+        return expiry_date.strip()
+    if re.fullmatch(r"[0-9]{2}/[0-9]{2}/[0-9]{4}", date_value):
+        day, month, year = date_value.split("/")
+        date_value = f"{year}-{month}-{day}"
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date_value):
+        raise ValueError(DATE_INPUT_ERROR)
+    return f"{date.fromisoformat(date_value).isoformat()}T23:59:59"
 
 
 def _missing_field_errors(form_data: dict[str, str]) -> dict[str, str]:
@@ -667,6 +675,7 @@ async def create_product_page(
     unit: str = Form(default=""),
     expiry_date: str = Form(default=""),
     expiry_date_date: str = Form(default=""),
+    confirm_expiry_date: Annotated[str, Form()] = "",
     product_location: str = Form(default=""),
     product_type: str = Form(default=""),
     return_to: str | None = Form(default=None),
@@ -678,61 +687,58 @@ async def create_product_page(
         description=description,
         quantity=quantity,
         unit=unit,
-        expiry_date=_coalesce_expiry_date(
-            expiry_date=expiry_date, expiry_date_date=expiry_date_date
-        ),
+        expiry_date=expiry_date_date.strip() or expiry_date,
         product_location=product_location,
         product_type=product_type,
     )
-    form_data["expiry_date_date"] = expiry_date_date or form_data["expiry_date"][:10]
-    missing_errors = _missing_field_errors(form_data)
-    if missing_errors:
-        return _render_form_page(
-            request=request,
-            title="Add product",
-            submit_label="Create product",
-            action_url=_url_path_for(request, "create_product_page"),
-            form_data=form_data,
-            errors=missing_errors,
-            active_nav="add",
-            return_to=safe_return_to,
-        )
-
+    form_data["expiry_date_date"] = expiry_date_date.strip() or expiry_date.strip()[:10]
+    errors = _missing_field_errors(form_data)
     try:
-        create_schema = ProductCreate.model_validate(form_data)
-        create_schema.validate_against_creation_date(datetime.now(tz=config.brussels_tz))
-    except (InvalidExpiryDateError, ValidationError) as exc:
-        errors = (
-            {"expiry_date": str(exc)}
-            if isinstance(exc, InvalidExpiryDateError)
-            else _validation_errors(exc)
+        form_data["expiry_date"] = _coalesce_expiry_date(
+            expiry_date=expiry_date, expiry_date_date=expiry_date_date
         )
-        return _render_form_page(
-            request=request,
-            title="Add product",
-            submit_label="Create product",
-            action_url=_url_path_for(request, "create_product_page"),
-            form_data=form_data,
-            errors=errors,
-            active_nav="add",
-            return_to=safe_return_to,
-        )
+    except ValueError:
+        errors["expiry_date"] = DATE_INPUT_ERROR
 
-    try:
-        product_crud.create(session=session, obj_in=create_schema)
-    except (InvalidProductLocationError, InvalidProductTypeError) as exc:
-        return _render_form_page(
-            request=request,
-            title="Add product",
-            submit_label="Create product",
-            action_url=_url_path_for(request, "create_product_page"),
-            form_data=form_data,
-            errors={"__all__": str(exc)},
-            active_nav="add",
-            return_to=safe_return_to,
-        )
+    create_schema = None
+    if not errors:
+        try:
+            create_schema = ProductCreate.model_validate(form_data)
+        except ValidationError as exc:
+            errors = _validation_errors(exc)
 
-    return _redirect_with_flash(return_to=safe_return_to, message="Product created successfully")
+    expiry_warning = False
+    if create_schema is not None:
+        vendor_expiry = create_schema.expiry_date
+        if vendor_expiry.tzinfo is not None:
+            vendor_expiry = vendor_expiry.astimezone(config.brussels_tz)
+        expiry_day = vendor_expiry.date()
+        form_data["expiry_date_date"] = format_date_display(expiry_day)
+        expiry_warning = (
+            expiry_day < datetime.now(tz=config.brussels_tz).date()
+            and confirm_expiry_date != form_data["expiry_date_date"]
+        )
+        if not expiry_warning:
+            try:
+                product_crud.create(session=session, obj_in=create_schema)
+            except (InvalidProductLocationError, InvalidProductTypeError) as exc:
+                errors["__all__"] = str(exc)
+            else:
+                return _redirect_with_flash(
+                    return_to=safe_return_to, message="Product created successfully"
+                )
+
+    return _render_form_page(
+        request=request,
+        title="Add product",
+        submit_label="Create product",
+        action_url=_url_path_for(request, "create_product_page"),
+        form_data=form_data,
+        errors=errors,
+        expiry_warning=expiry_warning,
+        active_nav="add",
+        return_to=safe_return_to,
+    )
 
 
 @inventory_web_router.get("/web/inventory/{product_id}/edit", response_class=HTMLResponse)
@@ -793,7 +799,7 @@ async def update_product_page(
         product_location=product_location,
         product_type=product_type,
     )
-    form_data["expiry_date_date"] = format_date_input(product.expiry_date)
+    form_data["expiry_date_date"] = format_date_display(product.expiry_date)
     missing_errors = _missing_field_errors(form_data)
     if missing_errors:
         return _render_form_page(

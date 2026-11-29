@@ -15,6 +15,7 @@ let autocompleteTimer = null;
 let autocompleteRequest = null;
 
 const PRODUCT_TYPE_ALIASES = {
+  preparation: ["preparations"],
   pork: ["porc"],
   chicken: ["poulet"],
   turkey: ["dinde"],

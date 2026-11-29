@@ -15,27 +15,28 @@ STATIC_DIR = FRONTEND_DIR / "static"
 TEMPLATE_DIR = FRONTEND_DIR / "templates"
 
 
-def format_datetime_display(value: datetime) -> str:
-    """Format a datetime for compact mobile display."""
-    return value.astimezone(config.brussels_tz).strftime("%d %b %Y %H:%M")
+def format_datetime_display(value: datetime | str) -> str:
+    """Display a Brussels timestamp or pass through missing deployment metadata."""
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+        value = parsed
+    if value.tzinfo is not None:
+        value = value.astimezone(config.brussels_tz)
+    return f"{format_date_display(value.date())} {value:%H:%M}"
 
 
-def format_date_display(value: datetime | date) -> str:
-    """Format a date-like value for user-facing expiry display."""
+def format_date_display(value: datetime | date | str) -> str:
+    """Format a date or ISO calendar date as DD/MM/YYYY."""
+    if isinstance(value, str):
+        value = date.fromisoformat(value)
     if isinstance(value, datetime):
-        normalised_value = value.astimezone(config.brussels_tz).date()
-    else:
-        normalised_value = value
-    return normalised_value.strftime("%d %b %Y")
-
-
-def format_date_input(value: datetime | date) -> str:
-    """Format a date-like value for a date form input."""
-    if isinstance(value, datetime):
-        normalised_value = value.astimezone(config.brussels_tz).date()
-    else:
-        normalised_value = value
-    return normalised_value.strftime("%Y-%m-%d")
+        if value.tzinfo is not None:
+            value = value.astimezone(config.brussels_tz)
+        value = value.date()
+    return f"{value.day:02d}/{value.month:02d}/{value.year:04d}"
 
 
 def expiry_status(value: datetime) -> str:
@@ -70,8 +71,13 @@ _PRODUCT_TYPE_VISUALS: dict[str, dict[str, str]] = {
     "fruit 🍓": {"icon": "sun", "tone": "rose", "label": "Fruit"},
     "dessert 🍨": {"icon": "cake", "tone": "gold", "label": "Dessert"},
     "dairy 🥛": {"icon": "archive-box", "tone": "ice", "label": "Dairy"},
-    "preparations 🍲": {"icon": "circle-stack", "tone": "violet", "label": "Preparations"},
+    "preparations 🍲": {"icon": "circle-stack", "tone": "violet", "label": "Preparation"},
 }
+
+
+def product_type_option_label(value: str) -> str:
+    """Show the singular Preparation label with its existing option value."""
+    return "Preparation 🍲" if value == ProductTypeEnum.PREPARATIONS else value
 
 
 def product_type_visual(value: Any) -> dict[str, str]:
@@ -84,7 +90,8 @@ def product_type_visual(value: Any) -> dict[str, str]:
 
     category = PRODUCT_TYPE_CATEGORY.get(product_type, product_type)
     visual = _PRODUCT_TYPE_VISUALS.get(category.value, {"icon": "box", "tone": "neutral"})
-    return {**visual, "label": product_type.value.rsplit(" ", maxsplit=1)[0].title()}
+    label = product_type_option_label(product_type.value).rsplit(" ", maxsplit=1)[0].title()
+    return {**visual, "label": label}
 
 
 def product_location_label(value: Any) -> str:
@@ -93,9 +100,18 @@ def product_location_label(value: Any) -> str:
     return str(raw_value).title()
 
 
-def product_unit_label(value: Any) -> str:
-    """Return the printable unit value instead of Enum repr text."""
-    return str(getattr(value, "value", value))
+_COUNT_UNIT_LABELS = {"boxes": ("box", "es"), "bottles": ("bottle", "s"), "pieces": ("piece", "s")}
+
+
+def product_unit_label(value: str, quantity: int | None = None) -> str:
+    """Show an optional plural suffix in selectors or use the actual quantity."""
+    unit = str(getattr(value, "value", value))
+    if unit not in _COUNT_UNIT_LABELS:
+        return unit
+    singular, suffix = _COUNT_UNIT_LABELS[unit]
+    if quantity is None:
+        return f"{singular}({suffix})"
+    return singular if quantity == 1 else unit
 
 
 def format_weight(grams: int) -> str:
@@ -126,10 +142,10 @@ templates.env.globals.update(
     config=config,
     format_datetime_display=format_datetime_display,
     format_date_display=format_date_display,
-    format_date_input=format_date_input,
     expiry_status=expiry_status,
     expiry_status_label=expiry_status_label,
     product_type_visual=product_type_visual,
+    product_type_option_label=product_type_option_label,
     product_location_label=product_location_label,
     product_unit_label=product_unit_label,
     format_weight=format_weight,

@@ -26,6 +26,13 @@ from frozen_vault_backend.orm.schemas.product_schemas import (
     calculate_best_quality_until,
 )
 
+ANALYTICS_QUANTITIES = {
+    ProductUnitEnum.GRAM: "weight_g",
+    ProductUnitEnum.BOXES: "boxes",
+    ProductUnitEnum.BOTTLES: "bottles",
+    ProductUnitEnum.PIECES: "pieces",
+}
+
 
 def _normalise_analytics_name(value: str) -> str:
     """Normalise harmless text differences before product-name grouping."""
@@ -77,6 +84,7 @@ def _merge_similar_name_groups(
                 -groups[candidate]["weight_g"],
                 -groups[candidate]["boxes"],
                 -groups[candidate]["bottles"],
+                -groups[candidate]["pieces"],
                 candidate[1],
             ),
         )
@@ -84,7 +92,7 @@ def _merge_similar_name_groups(
         row["items"] = list(row["items"])
         for secondary_key in secondary_keys:
             secondary = groups[secondary_key]
-            for field in ("entry_count", "weight_g", "boxes", "bottles"):
+            for field in ("entry_count", *ANALYTICS_QUANTITIES.values()):
                 row[field] += secondary[field]
             row["items"].extend(secondary["items"])
 
@@ -176,8 +184,9 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
 
         location_values = tuple(location.value for location in ProductLocationEnum)
         scope_keys = ("all", *location_values)
+        empty_quantities = dict.fromkeys(ANALYTICS_QUANTITIES.values(), 0)
         summaries: dict[str, dict[str, Any]] = {
-            key: {"entry_count": 0, "weight_g": 0, "boxes": 0, "bottles": 0} for key in scope_keys
+            key: {"entry_count": 0, **empty_quantities} for key in scope_keys
         }
         type_totals: dict[str, dict[str, dict[str, Any]]] = {key: {} for key in scope_keys}
         name_totals: dict[str, dict[tuple[str, str], dict[str, Any]]] = {
@@ -207,6 +216,7 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
             location_value = ProductLocationEnum(location).value
             cleaned_name = " ".join(name.split())
             normalised_name = _normalise_analytics_name(name)
+            quantity_key = ANALYTICS_QUANTITIES[unit]
             item = {
                 "id": product_id,
                 "name": cleaned_name,
@@ -219,32 +229,15 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
             for scope_key in ("all", location_value):
                 summary = summaries[scope_key]
                 summary["entry_count"] += 1
-                if unit == ProductUnitEnum.GRAM:
-                    summary["weight_g"] += quantity
-                elif unit == ProductUnitEnum.BOXES:
-                    summary["boxes"] += quantity
-                elif unit == ProductUnitEnum.BOTTLES:
-                    summary["bottles"] += quantity
+                summary[quantity_key] += quantity
 
                 type_summary = type_totals[scope_key].setdefault(
                     category_value,
-                    {
-                        "type": category_value,
-                        "entry_count": 0,
-                        "weight_g": 0,
-                        "boxes": 0,
-                        "bottles": 0,
-                        "items": [],
-                    },
+                    {"type": category_value, "entry_count": 0, **empty_quantities, "items": []},
                 )
                 type_summary["items"].append(item)
                 type_summary["entry_count"] += 1
-                if unit == ProductUnitEnum.GRAM:
-                    type_summary["weight_g"] += quantity
-                elif unit == ProductUnitEnum.BOXES:
-                    type_summary["boxes"] += quantity
-                elif unit == ProductUnitEnum.BOTTLES:
-                    type_summary["bottles"] += quantity
+                type_summary[quantity_key] += quantity
 
                 name_summary = name_totals[scope_key].setdefault(
                     (type_value, normalised_name),
@@ -253,21 +246,14 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
                         "normalised_name": normalised_name,
                         "display_names": Counter(),
                         "entry_count": 0,
-                        "weight_g": 0,
-                        "boxes": 0,
-                        "bottles": 0,
+                        **empty_quantities,
                         "items": [],
                     },
                 )
                 name_summary["items"].append(item)
                 name_summary["display_names"][cleaned_name] += 1
                 name_summary["entry_count"] += 1
-                if unit == ProductUnitEnum.GRAM:
-                    name_summary["weight_g"] += quantity
-                elif unit == ProductUnitEnum.BOXES:
-                    name_summary["boxes"] += quantity
-                elif unit == ProductUnitEnum.BOTTLES:
-                    name_summary["bottles"] += quantity
+                name_summary[quantity_key] += quantity
 
                 if expiry_date is not None:
                     expiry_totals[scope_key][expiry_date.date()] += 1
@@ -292,13 +278,20 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
                     round(row["weight_g"] * 100 / max_name_weight, 1) if max_name_weight else 0
                 )
             type_breakdown.sort(
-                key=lambda row: (-row["weight_g"], -row["boxes"], -row["bottles"], row["type"])
+                key=lambda row: (
+                    -row["weight_g"],
+                    -row["boxes"],
+                    -row["bottles"],
+                    -row["pieces"],
+                    row["type"],
+                )
             )
             name_breakdown.sort(
                 key=lambda row: (
                     -row["weight_g"],
                     -row["boxes"],
                     -row["bottles"],
+                    -row["pieces"],
                     row["name"].casefold(),
                 )
             )
@@ -306,8 +299,6 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
             expiry_distribution = [
                 {
                     "date": expiry_date.isoformat(),
-                    "label": expiry_date.strftime("%d %b"),
-                    "year": expiry_date.year,
                     "entry_count": count,
                     "height_percentage": round(count * 100 / max_expiry_count, 1),
                     "is_expired": expiry_date < current_time.date(),

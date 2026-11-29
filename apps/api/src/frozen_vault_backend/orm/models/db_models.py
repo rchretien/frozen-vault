@@ -67,7 +67,13 @@ class Product(BaseWithID):
     description: Mapped[str] = mapped_column(String)
     quantity: Mapped[int] = mapped_column(Integer, CheckConstraint("quantity >= 1"))
     unit: Mapped[ProductUnitEnum] = mapped_column(
-        SQLAlchemyEnum(ProductUnitEnum, values_callable=enum_values),
+        SQLAlchemyEnum(
+            ProductUnitEnum,
+            values_callable=enum_values,
+            native_enum=False,
+            create_constraint=True,
+            name="unit_check",
+        ),
         default=ProductUnitEnum.GRAM,
         nullable=False,
     )
@@ -87,11 +93,6 @@ class Product(BaseWithID):
     )
     product_location: Mapped[ProductLocation] = relationship(
         ProductLocation, back_populates="products"
-    )
-
-    # Adding check constraints spanning several columns to the table
-    __table_args__ = (
-        CheckConstraint(sqltext="expiry_date > creation_date", name="expiry_date_check"),
     )
 
 

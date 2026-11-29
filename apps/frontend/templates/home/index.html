@@ -107,7 +107,7 @@
                 </span>
                 <div class="home-list-copy">
                   <strong>{{ product.product_name }}</strong>
-                  <p class="muted-text">{{ product_location_label(product.product_location) }} · {{ product.quantity }} {{ product_unit_label(product.unit) }}</p>
+                  <p class="muted-text">{{ product_location_label(product.product_location) }} · {{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</p>
                 </div>
                 <span class="inventory-status-badge {{ product_status }}">{{ expiry_status_label(product.best_quality_until) }}</span>
               </a>
