@@ -87,11 +87,21 @@
         </h3>
       </div>
 
-      <div class="control-grid compact-grid">
-        <label class="field-group">
-          <span>Vendor expiry date (DD/MM/YYYY)</span>
-          <input name="expiry_date_date" type="text" value="{{ form_data.expiry_date_date }}" {% if is_edit %}readonly{% else %}required placeholder="DD/MM/YYYY"{% endif %} autocomplete="off" {% if errors.expiry_date %}aria-invalid="true" aria-describedby="field-error-expiry-date"{% elif expiry_warning %}aria-describedby="expiry-warning"{% endif %}>
-        </label>
+      <div class="field-group">
+        <label for="vendor-expiry-date">Vendor expiry date (DD/MM/YYYY)</label>
+        <div class="expiry-date-fields">
+          <input name="expiry_date_date" type="text" id="vendor-expiry-date" value="{{ form_data.expiry_date_date }}" {% if is_edit %}readonly{% else %}required placeholder="DD/MM/YYYY"{% endif %} autocomplete="off" {% if errors.expiry_date %}aria-invalid="true" aria-describedby="field-error-expiry-date"{% elif expiry_warning %}aria-describedby="expiry-warning"{% endif %}>
+          {% if not is_edit %}
+            <div class="expiry-date-picker" hidden>
+              <span class="secondary-button" aria-hidden="true">
+                {% set icon_name = 'calendar-days' %}
+                {% set icon_class = 'app-icon app-icon-sm' %}
+                {% include 'partials/_heroicon.html' %}
+              </span>
+              <input type="date" aria-label="Choose vendor expiry date" data-vendor-expiry-picker>
+            </div>
+          {% endif %}
+        </div>
       </div>
 
       {% if errors.expiry_date %}<small id="field-error-expiry-date" class="field-error">{{ errors.expiry_date }}</small>{% endif %}

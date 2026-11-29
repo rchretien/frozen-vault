@@ -34,7 +34,8 @@
         </div>
         <div class="expiry-sticker {{ expiry_status(product.best_quality_until) }}">
           <span class="expiry-sticker-label">{{ expiry_status_label(product.best_quality_until) }}</span>
-          <strong>{{ format_date_display(product.best_quality_until) }}</strong>
+          <strong>Best quality until <time datetime="{{ product.best_quality_until.date().isoformat() }}">{{ format_date_display(product.best_quality_until) }}</time></strong>
+          <strong>Vendor expiry <time datetime="{{ product.expiry_date.date().isoformat() }}">{{ format_date_display(product.expiry_date) }}</time></strong>
         </div>
       </div>
     </a>

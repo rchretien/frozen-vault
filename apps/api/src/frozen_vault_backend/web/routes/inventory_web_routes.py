@@ -313,7 +313,7 @@ def _empty_form_data() -> dict[str, str]:
         "unit": ProductUnitEnum.GRAM.value,
         "expiry_date": "",
         "expiry_date_date": "",
-        "product_location": ProductLocationEnum.REFRIGERATOR.value,
+        "product_location": ProductLocationEnum.BIG_FREEZER.value,
         "product_type": ProductTypeEnum.MEAT.value,
     }
 

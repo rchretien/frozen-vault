@@ -455,6 +455,9 @@ def test_new_product_page_renders_form(client: TestClient) -> None:
     assert 'aria-autocomplete="list"' in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
     assert 'name="expiry_date_date" type="text"' in response.text
+    assert 'type="date" aria-label="Choose vendor expiry date"' in response.text
+    assert '<option value="big freezer" selected>' in response.text
+    assert 'value="haddock 🐟"' in response.text
     assert "DD/MM/YYYY" in response.text
     assert 'type="time"' not in response.text
     assert '<option value="preparations 🍲" >Preparation 🍲</option>' in response.text
@@ -521,13 +524,20 @@ def test_create_product_page_allows_empty_description(client: TestClient) -> Non
 
 def test_inventory_page_uses_user_facing_units_and_dates(client: TestClient) -> None:
     """The inventory page should show human-readable units and date-only expiry values."""
-    client.post("/web/inventory", data=_html_form_payload(product_name="Ricotta"))
+    expiry_date = datetime.now(tz=config.brussels_tz) + timedelta(days=5)
+    _create_product_through_api(client, "Ricotta", quantity=2, expiry_date=expiry_date)
+    (product,) = client.get("/inventory/list").json()["products"]
+    quality_date = datetime.fromisoformat(product["best_quality_until"])
 
     response = client.get("/web/inventory")
 
     assert response.status_code == httpx.codes.OK
     assert "2 boxes" in response.text
     assert "ProductUnitEnum" not in response.text
+    assert "Vendor expiry" in response.text
+    assert "Best quality until" in response.text
+    assert f">{expiry_date:%d/%m/%Y}</time>" in response.text
+    assert f">{quality_date:%d/%m/%Y}</time>" in response.text
 
 
 def test_pieces_are_saved_and_counted_separately(client: TestClient) -> None:
@@ -635,6 +645,7 @@ def test_edit_product_page_renders_existing_values(client: TestClient) -> None:
     assert "data-infer-product-type" not in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
     assert 'name="expiry_date_date" type="text"' in response.text
+    assert 'aria-label="Choose vendor expiry date"' not in response.text
     assert "readonly" in response.text
     assert 'type="time"' not in response.text
 

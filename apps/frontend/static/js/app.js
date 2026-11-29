@@ -10,6 +10,29 @@ document.addEventListener("submit", (event) => {
   }
 });
 
+const vendorExpiryPicker = document.querySelector("[data-vendor-expiry-picker]");
+if (vendorExpiryPicker?.type === "date") {
+  const expiryField = vendorExpiryPicker.form.elements.namedItem("expiry_date_date");
+  const syncPicker = () => {
+    vendorExpiryPicker.value = /^\d{2}\/\d{2}\/\d{4}$/.test(expiryField.value.trim())
+      ? expiryField.value.trim().split("/").reverse().join("-")
+      : "";
+  };
+  syncPicker();
+  expiryField.addEventListener("input", syncPicker);
+  vendorExpiryPicker.addEventListener("change", () => {
+    expiryField.value = vendorExpiryPicker.value.split("-").reverse().join("/");
+  });
+  vendorExpiryPicker.addEventListener("click", () => vendorExpiryPicker.showPicker?.());
+  vendorExpiryPicker.addEventListener("keydown", (event) => {
+    if ((event.key === "Enter" || event.key === " ") && vendorExpiryPicker.showPicker) {
+      event.preventDefault();
+      vendorExpiryPicker.showPicker();
+    }
+  });
+  vendorExpiryPicker.parentElement.hidden = false;
+}
+
 const AUTOCOMPLETE_DELAY = 200;
 let autocompleteTimer = null;
 let autocompleteRequest = null;
@@ -26,6 +49,7 @@ const PRODUCT_TYPE_ALIASES = {
   salmon: ["saumon"],
   redfish: ["sébaste"],
   whiting: ["merlan"],
+  haddock: ["aiglein", "aiglefin", "églefin"],
 };
 
 function normalizeProductTypeTerm(value) {

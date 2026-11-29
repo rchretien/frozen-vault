@@ -94,6 +94,7 @@ def test_create_preparation_product_uses_120_day_quality_window(client: TestClie
         ("salmon 🐟", 180),
         ("redfish 🐟", 180),
         ("whiting 🐟", 180),
+        ("haddock 🐟", 180),
     ],
 )
 def test_detailed_product_types_use_broad_category_quality_window(

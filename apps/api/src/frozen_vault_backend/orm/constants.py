@@ -13,6 +13,7 @@ PRODUCT_TYPE_CATEGORY: dict[ProductTypeEnum, ProductTypeEnum] = {
     ProductTypeEnum.SALMON: ProductTypeEnum.FISH,
     ProductTypeEnum.REDFISH: ProductTypeEnum.FISH,
     ProductTypeEnum.WHITING: ProductTypeEnum.FISH,
+    ProductTypeEnum.HADDOCK: ProductTypeEnum.FISH,
 }
 
 # Application policy for best-quality storage at -18 C using the existing broad product types.

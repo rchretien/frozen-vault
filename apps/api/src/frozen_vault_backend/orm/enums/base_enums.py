@@ -20,6 +20,7 @@ class ProductTypeEnum(str, Enum):
     SALMON = "salmon 🐟"
     REDFISH = "redfish 🐟"
     WHITING = "whiting 🐟"
+    HADDOCK = "haddock 🐟"
     SEAFOOD = "seafood 🍱"
     VEGETABLE = "vegetable 🥦"
     LIQUID = "liquid 💧"
