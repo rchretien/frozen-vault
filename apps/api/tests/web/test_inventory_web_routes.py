@@ -26,7 +26,7 @@ def _html_form_payload(**overrides: Any) -> dict[str, str]:
         "quantity": "2",
         "unit": ProductUnitEnum.BOXES.value,
         "expiry_date_date": (datetime.now(tz=config.brussels_tz) + timedelta(days=5)).strftime(
-            "%Y-%m-%d"
+            "%d/%m/%Y"
         ),
         "product_location": ProductLocationEnum.REFRIGERATOR.value,
         "product_type": ProductTypeEnum.DAIRY.value,
@@ -154,6 +154,7 @@ def test_freezer_analytics_page_renders_scoped_unit_safe_charts(client: TestClie
     assert 'aria-label="Category quantity distribution"' in response.text
     assert 'aria-label="Product quantity distribution"' in response.text
     assert 'aria-label="Expiry date distribution"' in response.text
+    assert f">{expiry_date.strftime('%d/%m/%Y')}</time>" in response.text
     assert 'aria-label="Product count"' in response.text
     assert '<div class="metric-pill analytics-kpi is-primary" role="group"' not in response.text
     assert "Poultry" in response.text
@@ -263,7 +264,7 @@ def test_home_page_shows_urgent_items_outside_recent_preview(client: TestClient)
 
 def test_create_product_expiring_today_is_not_immediately_expired(client: TestClient) -> None:
     """Date-only web expiry should be treated as valid for the selected calendar day."""
-    today = datetime.now(tz=config.brussels_tz).strftime("%Y-%m-%d")
+    today = datetime.now(tz=config.brussels_tz).strftime("%d/%m/%Y")
 
     response = client.post(
         "/web/inventory", data=_html_form_payload(product_name="Today Milk", expiry_date_date=today)
@@ -433,7 +434,7 @@ def test_deployment_status_page_renders_values(
     assert "Image" in response.text
     assert "ghcr.io/rchretien/frozen-vault:latest" in response.text
     assert "ghcr.io/rchretien/frozen-vault@sha256:test" in response.text
-    assert "2026-06-14T12:00:00Z" in response.text
+    assert "14/06/2026 14:00" in response.text
     assert 'href="/utils/deployment"' in response.text
     assert 'href="/web/more"' in response.text
 
@@ -453,9 +454,13 @@ def test_new_product_page_renders_form(client: TestClient) -> None:
     assert 'data-autocomplete-url="/inventory/startswith"' in response.text
     assert 'aria-autocomplete="list"' in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
-    assert 'type="date"' in response.text
+    assert 'name="expiry_date_date" type="text"' in response.text
+    assert "DD/MM/YYYY" in response.text
     assert 'type="time"' not in response.text
-    assert 'value="preparations 🍲"' in response.text
+    assert '<option value="preparations 🍲" >Preparation 🍲</option>' in response.text
+    assert ">box(es)</option>" in response.text
+    assert ">bottle(s)</option>" in response.text
+    assert ">piece(s)</option>" in response.text
     assert '<option value="meat 🥩" selected>meat 🥩</option>' in response.text
     for product_type in (
         "pork 🐖",
@@ -525,6 +530,55 @@ def test_inventory_page_uses_user_facing_units_and_dates(client: TestClient) -> 
     assert "ProductUnitEnum" not in response.text
 
 
+def test_pieces_are_saved_and_counted_separately(client: TestClient) -> None:
+    """Pieces should round-trip and appear in analytics with quantity-aware labels."""
+    _create_product_through_api(client, "Apple", unit="pieces")
+    _create_product_through_api(client, "apple", unit="pieces", quantity=3)
+
+    assert "1 piece" in client.get("/web/inventory").text
+    assert "3 pieces" in client.get("/web/inventory").text
+    analytics = client.get("/web/analytics").text
+    assert '<dt class="metric-label">Pieces</dt>' in analytics
+    assert "<dd>4</dd>" in analytics
+    assert "4 pieces" in analytics
+    assert "0 bottles" not in analytics
+
+
+def test_create_product_with_earlier_expiry_requires_confirmation(client: TestClient) -> None:
+    """A valid earlier date should be stored only after confirming that date."""
+    payload = _html_form_payload(expiry_date_date="03/04/2024")
+    warning = client.post("/web/inventory", data=payload)
+
+    assert "Create anyway" in warning.text
+    assert 'value="03/04/2024"' in warning.text
+    assert 'value="Greek Yogurt"' in warning.text
+    assert client.get("/inventory/list").json()["products"] == []
+
+    changed = client.post(
+        "/web/inventory",
+        data={**payload, "expiry_date_date": "02/04/2024", "confirm_expiry_date": "03/04/2024"},
+    )
+    assert "Create anyway" in changed.text
+    assert client.get("/inventory/list").json()["products"] == []
+
+    saved = client.post("/web/inventory", data={**payload, "confirm_expiry_date": "03/04/2024"})
+    assert "Product created successfully" in saved.text
+    (product,) = client.get("/inventory/list").json()["products"]
+    assert product["expiry_date"].startswith("2024-04-03T23:59:59")
+
+
+def test_create_product_rejects_invalid_calendar_date(client: TestClient) -> None:
+    """Confirmation cannot bypass real calendar validation."""
+    response = client.post(
+        "/web/inventory",
+        data=_html_form_payload(expiry_date_date="31/02/2024", confirm_expiry_date="31/02/2024"),
+    )
+
+    assert "Enter a valid date in DD/MM/YYYY format." in response.text
+    assert "Create anyway" not in response.text
+    assert client.get("/inventory/list").json()["products"] == []
+
+
 def test_create_product_page_rerenders_errors(client: TestClient) -> None:
     """Invalid form data should rerender the add page with inline validation errors."""
     response = client.post("/web/inventory", data=_html_form_payload(quantity="0"))
@@ -580,8 +634,8 @@ def test_edit_product_page_renders_existing_values(client: TestClient) -> None:
     assert "data-product-name-autocomplete" in response.text
     assert "data-infer-product-type" not in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
-    assert 'name="expiry_date_date" type="date"' in response.text
-    assert "disabled" in response.text
+    assert 'name="expiry_date_date" type="text"' in response.text
+    assert "readonly" in response.text
     assert 'type="time"' not in response.text
 
 
@@ -607,7 +661,7 @@ def test_update_product_page_ignores_vendor_expiry_change(client: TestClient) ->
         product_name="Frozen berries",
         expiry_date=(datetime.now(tz=config.brussels_tz) + timedelta(days=90)).isoformat(),
         expiry_date_date=(datetime.now(tz=config.brussels_tz) + timedelta(days=90)).strftime(
-            "%Y-%m-%d"
+            "%d/%m/%Y"
         ),
     )
 

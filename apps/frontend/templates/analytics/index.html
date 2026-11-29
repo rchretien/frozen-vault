@@ -1,5 +1,30 @@
 {% extends 'base.html' %}
 
+{% set count_units = ('boxes', 'bottles', 'pieces') %}
+
+{% macro analytics_count(unit, quantity) -%}
+  {{ quantity }} {{ product_unit_label(unit, quantity) }}
+{%- endmacro %}
+
+{% macro analytics_heading_quantity(row) -%}
+  {% if row.weight_g %}
+    {{ format_weight(row.weight_g) }}
+  {% else %}
+    {% for unit in count_units if row[unit] %}
+      {% if loop.first %}{{ analytics_count(unit, row[unit]) }}{% endif %}
+    {% endfor %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro analytics_unit_summary(row) %}
+  <div class="analytics-unit-summary">
+    {% if row.weight_g %}<span>{{ format_weight(row.weight_g) }}</span>{% endif %}
+    {% for unit in count_units if row[unit] %}
+      <span>{{ analytics_count(unit, row[unit]) }}</span>
+    {% endfor %}
+  </div>
+{% endmacro %}
+
 {% macro analytics_members(items) %}
   <div class="analytics-breakdown">
     <strong>Made of</strong>
@@ -10,7 +35,7 @@
             <strong>{{ item.name }}</strong>
             <span>{{ product_location_label(item.location) }} · expires {{ format_date_display(item.expiry_date) }}</span>
           </div>
-          <span>{{ item.quantity }} {{ product_unit_label(item.unit) }}</span>
+          <span>{{ analytics_count(item.unit, item.quantity) }}</span>
         </li>
       {% endfor %}
     </ul>
@@ -26,7 +51,7 @@
       <div>
         <p class="eyebrow">Stored inventory</p>
         <h2 id="analytics-title" class="screen-headline">{{ scope_label }} overview</h2>
-        <p class="hero-copy">Compare categories and product groups without mixing weight, boxes, and bottles.</p>
+        <p class="hero-copy">Compare categories and product groups with separate totals for each unit.</p>
       </div>
       <a class="secondary-button" href="{{ inventory_url }}">Open inventory</a>
     </section>
@@ -56,6 +81,10 @@
       <div class="metric-pill analytics-kpi">
         <dt class="metric-label">Bottles</dt>
         <dd>{{ summary.bottles }}</dd>
+      </div>
+      <div class="metric-pill analytics-kpi">
+        <dt class="metric-label">Pieces</dt>
+        <dd>{{ summary.pieces }}</dd>
       </div>
       <div class="metric-pill analytics-kpi">
         <dt class="metric-label">Product types</dt>
@@ -94,20 +123,14 @@
                         <span>{{ row.entry_count }} entr{% if row.entry_count == 1 %}y{% else %}ies{% endif %}</span>
                       </div>
                     </div>
-                    <strong>
-                      {% if row.weight_g %}{{ format_weight(row.weight_g) }}{% elif row.boxes %}{{ row.boxes }} box{% if row.boxes != 1 %}es{% endif %}{% else %}{{ row.bottles }} bottle{% if row.bottles != 1 %}s{% endif %}{% endif %}
-                    </strong>
+                    <strong>{{ analytics_heading_quantity(row) }}</strong>
                   </div>
                   {% if row.weight_g %}
                     <div class="analytics-bar-track" aria-hidden="true">
                       <span class="analytics-bar-fill" style="--bar-value: {{ row.weight_percentage }}%"></span>
                     </div>
                   {% endif %}
-                  <div class="analytics-unit-summary">
-                    {% if row.weight_g %}<span>{{ format_weight(row.weight_g) }}</span>{% endif %}
-                    {% if row.boxes %}<span>{{ row.boxes }} box{% if row.boxes != 1 %}es{% endif %}</span>{% endif %}
-                    {% if row.bottles %}<span>{{ row.bottles }} bottle{% if row.bottles != 1 %}s{% endif %}</span>{% endif %}
-                  </div>
+                  {{ analytics_unit_summary(row) }}
                 </summary>
                 {{ analytics_members(row['items']) }}
               </details>
@@ -135,20 +158,14 @@
                       <strong>{{ row.name }}</strong>
                       <span>{{ type_visual.label }} · {{ row.entry_count }} entr{% if row.entry_count == 1 %}y{% else %}ies{% endif %}</span>
                     </div>
-                    <strong>
-                      {% if row.weight_g %}{{ format_weight(row.weight_g) }}{% elif row.boxes %}{{ row.boxes }} box{% if row.boxes != 1 %}es{% endif %}{% else %}{{ row.bottles }} bottle{% if row.bottles != 1 %}s{% endif %}{% endif %}
-                    </strong>
+                    <strong>{{ analytics_heading_quantity(row) }}</strong>
                   </div>
                   {% if row.weight_g %}
                     <div class="analytics-bar-track" aria-hidden="true">
                       <span class="analytics-bar-fill" style="--bar-value: {{ row.weight_percentage }}%"></span>
                     </div>
                   {% endif %}
-                  <div class="analytics-unit-summary">
-                    {% if row.weight_g %}<span>{{ format_weight(row.weight_g) }}</span>{% endif %}
-                    {% if row.boxes %}<span>{{ row.boxes }} box{% if row.boxes != 1 %}es{% endif %}</span>{% endif %}
-                    {% if row.bottles %}<span>{{ row.bottles }} bottle{% if row.bottles != 1 %}s{% endif %}</span>{% endif %}
-                  </div>
+                  {{ analytics_unit_summary(row) }}
                 </summary>
                 {{ analytics_members(row['items']) }}
               </details>
@@ -175,12 +192,13 @@
               </div>
               <div class="expiry-columns">
                 {% for bucket in summary.expiry_distribution %}
-                  <div class="expiry-column {% if bucket.is_expired %}is-expired{% endif %}" role="group" aria-label="{{ bucket.date }}: {{ bucket.entry_count }} product{% if bucket.entry_count != 1 %}s{% endif %}">
+                  {% set display_date = format_date_display(bucket.date) %}
+                  <div class="expiry-column {% if bucket.is_expired %}is-expired{% endif %}" role="group" aria-label="{{ display_date }}: {{ bucket.entry_count }} product{% if bucket.entry_count != 1 %}s{% endif %}">
                     <div class="expiry-bar-area">
                       <strong>{{ bucket.entry_count }}</strong>
                       <span class="expiry-bar" style="--bar-height: {{ bucket.height_percentage }}%" aria-hidden="true"></span>
                     </div>
-                    <time datetime="{{ bucket.date }}">{{ bucket.label }}<small>{{ bucket.year }}</small></time>
+                    <time datetime="{{ bucket.date }}">{{ display_date }}</time>
                   </div>
                 {% endfor %}
               </div>

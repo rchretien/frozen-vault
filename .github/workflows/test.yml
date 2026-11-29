@@ -76,35 +76,24 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.13"]
-
-    name: Python ${{ matrix.python-version }}
+    name: Python 3.13
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
         with:
-          node-version: 23
+          python-version: "3.13"
 
-      - name: Install @devcontainers/cli
-        run: npm install --location=global @devcontainers/cli@0.76.0
-
-      - name: Start Dev Container
-        run: |
-          git config --global init.defaultBranch main
-          devcontainer up --workspace-folder .
-        env:
-          PYTHON_VERSION: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: uv sync --locked --directory apps/api --all-extras --group dev
 
       - name: Lint app
-        run: devcontainer exec --workspace-folder . poe lint
+        run: uv run --directory apps/api poe lint
 
       - name: Test app
-        run: devcontainer exec --workspace-folder . poe test
+        run: uv run --directory apps/api poe test

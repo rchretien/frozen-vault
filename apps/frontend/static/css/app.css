@@ -851,16 +851,9 @@ dd {
 }
 
 .expiry-column time {
-  display: grid;
-  gap: 0.1rem;
   color: var(--text);
   font-size: 0.75rem;
   line-height: 1.2;
-}
-
-.expiry-column time small {
-  color: var(--text-muted);
-  font-size: 0.68rem;
 }
 
 .analytics-empty-state {

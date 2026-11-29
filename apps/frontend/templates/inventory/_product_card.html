@@ -30,7 +30,7 @@
             </div>
           </div>
           <h3>{{ product.product_name }}</h3>
-          <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit) }}{% if product.description %} · {{ product.description }}{% endif %}</p>
+          <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}{% if product.description %} · {{ product.description }}{% endif %}</p>
         </div>
         <div class="expiry-sticker {{ expiry_status(product.best_quality_until) }}">
           <span class="expiry-sticker-label">{{ expiry_status_label(product.best_quality_until) }}</span>

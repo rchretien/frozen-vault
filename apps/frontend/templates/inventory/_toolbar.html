@@ -80,7 +80,7 @@
           >
             <option value="">All types</option>
             {% for option in product_type_options %}
-              <option value="{{ option }}" {% if filters.product_type == option %}selected{% endif %}>{{ option }}</option>
+              <option value="{{ option }}" {% if filters.product_type == option %}selected{% endif %}>{{ product_type_option_label(option) }}</option>
             {% endfor %}
           </select>
         </label>

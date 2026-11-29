@@ -43,6 +43,7 @@ class ProductUnitEnum(str, Enum):
     GRAM = "g"
     BOXES = "boxes"
     BOTTLES = "bottles"
+    PIECES = "pieces"
 
 
 # Enumerations for allowed order_by options
