@@ -62,3 +62,7 @@ class InvalidExpiryDateError(ValueError):
     def __init__(self, message: str) -> None:
         """Initialise the exception."""
         super().__init__(message)
+
+
+class ProductPhotoError(Exception):
+    """A product photo could not be read or stored."""

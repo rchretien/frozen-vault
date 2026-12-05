@@ -187,7 +187,7 @@ class ProductRead(ProductBase):
             ),
             product_location=product_location,
             product_type=product_type,
-            image_location=model.image_location,
+            image_location=model.image_location or "file_path",
         )
 
     @field_validator("image_location")

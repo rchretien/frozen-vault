@@ -79,7 +79,7 @@ class Product(BaseWithID):
     )
     creation_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     expiry_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    image_location: Mapped[str] = mapped_column(String, nullable=True)
+    image_location: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # Relationship with the ProductType model (many-to-one)
     product_type_id: Mapped[int] = mapped_column(

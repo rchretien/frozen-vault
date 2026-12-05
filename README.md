@@ -49,6 +49,16 @@ reverse proxy, the FastAPI app container, and Supabase PostgreSQL as the persist
 Create `.env-prod` from `.env-prod.example` on the Raspberry Pi and fill in the Supabase database
 connection values. Do not commit `.env-prod`.
 
+Before deploying, create the photo directory from the Pi checkout. The API container runs as
+UID/GID `1000:1000` and needs write access:
+
+```sh
+sudo install -d -o 1000 -g 1000 -m 0750 ./data/product-photos
+```
+
+Uploaded photos stay in `data/product-photos` on the Pi and survive API container replacement.
+Back up this directory alongside the PostgreSQL database and restore them together.
+
 Run database migrations for the configured environment:
 
 ```sh
@@ -66,6 +76,12 @@ startup through its production command.
 
 ```sh
 ./scripts/pi-deploy.sh
+```
+
+When first deploying photo uploads, recreate Nginx to apply the updated upload limit:
+
+```sh
+docker compose --env-file .env-prod -f docker-compose-prod.yml up -d --force-recreate nginx
 ```
 
 Run a quick post-deploy check for the HTTPS proxy, static assets, and mixed-content URLs:

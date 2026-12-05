@@ -4,9 +4,39 @@ document.addEventListener("submit", (event) => {
     return;
   }
 
+  const photo = Array.from(form.querySelectorAll("input[data-max-photo-bytes]")).find(
+    (input) => input.files?.length
+  );
+  if (photo) {
+    const overLimit = photo.files[0].size > Number(photo.dataset.maxPhotoBytes);
+    photo.setCustomValidity(overLimit ? photo.dataset.photoSizeError : "");
+    if (overLimit) {
+      event.preventDefault();
+      photo.reportValidity();
+      return;
+    }
+  }
+
   const message = form.dataset.confirm;
   if (message && !window.confirm(message)) {
     event.preventDefault();
+  }
+});
+
+document.addEventListener("change", (event) => {
+  const photo = event.target;
+  if (!(photo instanceof HTMLInputElement) || !photo.matches("input[data-max-photo-bytes]")) {
+    return;
+  }
+
+  photo.setCustomValidity("");
+  if (photo.files?.length) {
+    photo.form?.querySelectorAll("input[data-max-photo-bytes]").forEach((input) => {
+      if (input !== photo) {
+        input.value = "";
+        input.setCustomValidity("");
+      }
+    });
   }
 });
 

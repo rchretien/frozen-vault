@@ -19,8 +19,15 @@ services:
     container_name: frozen-vault-api
     env_file:
       - .env-prod
+    volumes:
+      - type: bind
+        source: ./data/product-photos
+        target: /var/lib/frozen-vault/product-photos
+        bind:
+          create_host_path: false
     environment:
       API_ROOT_PATH: /frozen-vault
+      PRODUCT_PHOTO_DIR: /var/lib/frozen-vault/product-photos
       DEPLOYED_AT: ${DEPLOYED_AT:-unknown}
       FORWARDED_ALLOW_IPS: "*"
       IMAGE_DIGEST: ${IMAGE_DIGEST:-unknown}

@@ -38,6 +38,7 @@ class Config(BaseSettings):
     api_root_path: str = ""
     brussels_tz_name: str = "Europe/Brussels"
     commit_sha: str | None = None
+    product_photo_dir: Path | None = None
 
     # Environment specific variables
     environment: str = "local"

@@ -328,6 +328,14 @@ dd {
   padding: 1rem;
 }
 
+.product-photo {
+  display: block;
+  max-width: 100%;
+  max-height: min(60vh, 30rem);
+  margin-inline: auto;
+  border-radius: var(--radius-md);
+}
+
 .screen-summary {
   position: relative;
   display: grid;
