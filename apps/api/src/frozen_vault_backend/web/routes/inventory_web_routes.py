@@ -1,11 +1,12 @@
 """Server-rendered inventory routes for the mobile web UI."""
 
 import re
+from contextlib import suppress
 from datetime import date, datetime
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 from starlette.status import HTTP_303_SEE_OTHER, HTTP_404_NOT_FOUND
@@ -17,6 +18,7 @@ from frozen_vault_backend.exceptions import (
     InvalidExpiryDateError,
     InvalidProductLocationError,
     InvalidProductTypeError,
+    ProductPhotoError,
 )
 from frozen_vault_backend.orm.crud.product_crud import product_crud
 from frozen_vault_backend.orm.enums.base_enums import (
@@ -25,10 +27,17 @@ from frozen_vault_backend.orm.enums.base_enums import (
     ProductTypeEnum,
     ProductUnitEnum,
 )
+from frozen_vault_backend.orm.models.db_models import Product
 from frozen_vault_backend.orm.schemas.product_schemas import (
     ProductCreate,
     ProductRead,
     ProductUpdate,
+)
+from frozen_vault_backend.product_photos import (
+    MAX_PHOTO_BYTES,
+    MAX_PHOTO_MB,
+    PHOTO_BYTES_ERROR,
+    product_photo_path,
 )
 from frozen_vault_backend.web.templating import expiry_status, format_date_display, templates
 
@@ -343,10 +352,19 @@ def _render_form_page(
     expiry_warning: bool = False,
     active_nav: str = "add",
     return_to: str | None = None,
+    product: Product | None = None,
+    reselect_photo: bool = False,
 ) -> HTMLResponse:
     """Render the shared product form page."""
     form_errors = errors or {}
     action_verb = "Update" if submit_label.startswith("Save") else "Add"
+    photo_url = None
+    if product is not None:
+        path = product_photo_path(product.image_location)
+        with suppress(OSError):
+            if path is not None and path.is_file():
+                photo_url = _url_path_for(request, "get_product_photo", product_id=product.id)
+
     return templates.TemplateResponse(
         request=request,
         name="inventory/form_page.html",
@@ -365,6 +383,11 @@ def _render_form_page(
             "return_to": _safe_return_to(return_to, fallback="/web/inventory"),
             "flash": FORM_ERROR_FLASH if form_errors else None,
             "flash_level": "error",
+            "photo_url": photo_url,
+            "max_photo_bytes": MAX_PHOTO_BYTES,
+            "max_photo_mb": MAX_PHOTO_MB,
+            "photo_size_error": PHOTO_BYTES_ERROR,
+            "reselect_photo": reselect_photo,
             "unit_options": [enum.value for enum in ProductUnitEnum],
             "product_type_options": [enum.value for enum in ProductTypeEnum],
             "product_location_options": [enum.value for enum in ProductLocationEnum],
@@ -669,7 +692,7 @@ async def new_product_page(
 
 
 @inventory_web_router.post("/web/inventory", response_class=Response, name="create_product_page")
-async def create_product_page(
+def create_product_page(
     request: Request,
     session: SessionDependency,
     product_name: str = Form(default=""),
@@ -682,6 +705,8 @@ async def create_product_page(
     product_location: str = Form(default=""),
     product_type: str = Form(default=""),
     return_to: str | None = Form(default=None),
+    product_photo: Annotated[UploadFile | None, File()] = None,
+    camera_photo: Annotated[UploadFile | None, File()] = None,
 ) -> Response:
     """Create a product from the mobile form and redirect back home."""
     safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "home_page"))
@@ -696,6 +721,9 @@ async def create_product_page(
     )
     form_data["expiry_date_date"] = expiry_date_date.strip() or expiry_date.strip()[:10]
     errors = _missing_field_errors(form_data)
+    photos = [upload.file for upload in (product_photo, camera_photo) if upload and upload.filename]
+    if len(photos) > 1:
+        errors["product_photo"] = "Choose or take one photo."
     try:
         form_data["expiry_date"] = _coalesce_expiry_date(
             expiry_date=expiry_date, expiry_date_date=expiry_date_date
@@ -723,9 +751,13 @@ async def create_product_page(
         )
         if not expiry_warning:
             try:
-                product_crud.create(session=session, obj_in=create_schema)
+                product_crud.create(
+                    session=session, obj_in=create_schema, photo=photos[0] if photos else None
+                )
             except (InvalidProductLocationError, InvalidProductTypeError) as exc:
                 errors["__all__"] = str(exc)
+            except ProductPhotoError as exc:
+                errors["product_photo"] = str(exc)
             else:
                 return _redirect_with_flash(
                     return_to=safe_return_to, message="Product created successfully"
@@ -741,6 +773,27 @@ async def create_product_page(
         expiry_warning=expiry_warning,
         active_nav="add",
         return_to=safe_return_to,
+        reselect_photo=bool(photos),
+    )
+
+
+@inventory_web_router.get("/web/inventory/{product_id}/photo")
+def get_product_photo(product_id: int, session: SessionDependency) -> Response:
+    """Serve the saved photo for a product, if it still exists."""
+    product = product_crud.get(session=session, row_id=product_id)
+    path = product_photo_path(product.image_location) if product is not None else None
+    if path is None:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Product photo not found.")
+
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise HTTPException(
+            status_code=HTTP_404_NOT_FOUND, detail="Product photo not found."
+        ) from exc
+
+    return Response(
+        content, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"}
     )
 
 
@@ -768,6 +821,7 @@ async def edit_product_page(
         form_data=form_data,
         active_nav="add",
         return_to=return_to,
+        product=product,
     )
 
 
@@ -814,6 +868,7 @@ async def update_product_page(
             errors=missing_errors,
             active_nav="add",
             return_to=return_to,
+            product=product,
         )
 
     try:
@@ -834,6 +889,7 @@ async def update_product_page(
             errors=errors,
             active_nav="add",
             return_to=return_to,
+            product=product,
         )
 
     try:
@@ -848,6 +904,7 @@ async def update_product_page(
             errors={"__all__": str(exc)},
             active_nav="add",
             return_to=return_to,
+            product=product,
         )
 
     return _redirect_with_flash(return_to=return_to, message="Product updated successfully")

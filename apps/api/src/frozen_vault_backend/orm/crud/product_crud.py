@@ -1,12 +1,14 @@
 """CRUD operations for the product model."""
 
+import logging
 from collections import Counter
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, BinaryIO
 from unicodedata import normalize
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from frozen_vault_backend.config import config
@@ -25,6 +27,9 @@ from frozen_vault_backend.orm.schemas.product_schemas import (
     ProductUpdate,
     calculate_best_quality_until,
 )
+from frozen_vault_backend.product_photos import remove_product_photo, save_product_photo
+
+logger = logging.getLogger(__name__)
 
 ANALYTICS_QUANTITIES = {
     ProductUnitEnum.GRAM: "weight_g",
@@ -153,6 +158,43 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
             image_location="file_path",
             **scalar_values,
         )
+
+    def create(
+        self, session: Session, obj_in: ProductCreate, *, photo: BinaryIO | None = None
+    ) -> Product:
+        """Create a product with an optional local photo."""
+        if photo is None:
+            return super().create(session, obj_in)
+
+        product = self.encode_model(obj_in, session)
+        filename = save_product_photo(photo)
+        product.image_location = filename
+        try:
+            session.add(product)
+            session.commit()
+        except SQLAlchemyError:
+            # A dropped connection during commit can leave a committed row.
+            try:
+                session.rollback()
+                saved_id = session.scalar(
+                    select(Product.id).where(Product.image_location == filename)
+                )
+                if saved_id is None:
+                    remove_product_photo(filename)
+            except SQLAlchemyError:
+                logger.exception(
+                    "Could not verify whether product photo %s is referenced", filename
+                )
+            raise
+
+        session.refresh(product)
+        return product
+
+    def remove(self, session: Session, row_id: int) -> Product:
+        """Delete the row before removing its photo."""
+        product = super().remove(session, row_id)
+        remove_product_photo(product.image_location)
+        return product
 
     def encode_update_model(self, obj_in: ProductUpdate, session: Session) -> dict[str, Any]:
         """Encode a ProductUpdate Pydantic model to a dictionary of scalar columns."""

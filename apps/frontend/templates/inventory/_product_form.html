@@ -13,7 +13,11 @@
     </a>
   </div>
 
-  <form class="product-form" action="{{ action_url }}" method="post" novalidate>
+  {% if photo_url %}
+    <img class="product-photo" src="{{ photo_url }}" alt="Product photo">
+  {% endif %}
+
+  <form class="product-form" action="{{ action_url }}" method="post"{% if not is_edit %} enctype="multipart/form-data"{% endif %} novalidate>
     <input type="hidden" name="return_to" value="{{ return_to }}">
     {% if errors.__all__ %}
       <div class="flash flash-error" role="alert" aria-live="polite">
@@ -44,6 +48,25 @@
         <textarea name="description" rows="3" maxlength="256" autocomplete="off" {% if errors.description %}aria-invalid="true" aria-describedby="field-error-description"{% endif %}>{{ form_data.description }}</textarea>
         {% if errors.description %}<small id="field-error-description" class="field-error">{{ errors.description }}</small>{% endif %}
       </label>
+
+      {% if not is_edit %}
+        <div class="field-group" role="group" aria-labelledby="product-photo-label">
+          <span id="product-photo-label">Product photo (optional)</span>
+          {% for field, label in [('camera_photo', 'Take photo'), ('product_photo', 'Choose photo')] %}
+            <label class="field-group">
+              <span>{{ label }}</span>
+              <input type="file" name="{{ field }}"
+                     {% if field == 'camera_photo' %}accept="image/*" capture="environment"{% else %}accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"{% endif %}
+                     data-max-photo-bytes="{{ max_photo_bytes }}" data-photo-size-error="{{ photo_size_error }}"
+                     aria-describedby="product-photo-hint{% if errors.product_photo %} product-photo-error{% endif %}"{% if errors.product_photo %} aria-invalid="true"{% endif %}>
+            </label>
+          {% endfor %}
+          <small id="product-photo-hint" class="field-hint">
+            {% if reselect_photo %}Please choose the photo again or leave it blank to continue without one.{% else %}Choose a photo up to {{ max_photo_mb }} MB.{% endif %}
+          </small>
+          {% if errors.product_photo %}<small id="product-photo-error" class="field-error">{{ errors.product_photo }}</small>{% endif %}
+        </div>
+      {% endif %}
     </section>
 
     <section class="form-section">

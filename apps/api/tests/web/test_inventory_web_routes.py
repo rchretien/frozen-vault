@@ -3,12 +3,18 @@
 import re
 from datetime import datetime, timedelta
 from html import unescape
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
+from pillow_heif import from_pillow
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from frozen_vault_backend.config import config
 from frozen_vault_backend.orm.database import SessionLocal
@@ -18,6 +24,7 @@ from frozen_vault_backend.orm.enums.base_enums import (
     ProductUnitEnum,
 )
 from frozen_vault_backend.orm.models.db_models import Product
+from frozen_vault_backend.product_photos import PHOTO_SIZE
 
 
 def _html_form_payload(**overrides: Any) -> dict[str, str]:
@@ -743,3 +750,204 @@ def test_delete_from_refreshed_inventory_returns_full_page(
         assert f'href="{root_path}/static/css/app.css?' in page.text
         assert "Product deleted successfully" in page.text
         assert "Parsley" not in page.text
+
+
+@pytest.fixture
+def photo_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep uploaded photos outside the project's working directory."""
+    directory = tmp_path / "photos"
+    monkeypatch.setattr(config, "product_photo_dir", directory)
+    return directory
+
+
+def _photo_upload(image_format: str = "JPEG") -> tuple[str, bytes, str]:
+    """Create a phone-style photo with an orientation tag."""
+    with Image.new("RGB", (2000, 1000), "blue") as image, BytesIO() as data:
+        image.getexif()[274] = 6
+        if image_format == "HEIF":
+            from_pillow(image).save(data)
+            return "camera.heic", data.getvalue(), "image/heic"
+
+        image.save(data, format="JPEG", exif=image.getexif())
+        return "camera.jpg", data.getvalue(), "image/jpeg"
+
+
+@pytest.mark.parametrize(
+    ("photo_field", "image_format", "delete_via_api"),
+    [("camera_photo", "JPEG", False), ("product_photo", "HEIF", True)],
+)
+def test_product_photo_is_saved_shown_and_removed(
+    client: TestClient,
+    photo_directory: Path,
+    photo_field: str,
+    image_format: str,
+    *,
+    delete_via_api: bool,
+) -> None:
+    """Camera and gallery photos share the same storage, display, and cleanup."""
+    prefix = "/frozen-vault"
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as web_client:
+        response = web_client.post(
+            f"{prefix}/web/inventory",
+            data=_html_form_payload(),
+            files={photo_field: _photo_upload(image_format)},
+        )
+        assert response.status_code == httpx.codes.SEE_OTHER
+        (product,) = web_client.get(f"{prefix}/inventory/list").json()["products"]
+        product_id = product["id"]
+        photo_path = photo_directory / product["image_location"]
+        assert list(photo_directory.iterdir()) == [photo_path]
+
+        photo_url = f"{prefix}/web/inventory/{product_id}/photo"
+        edit = web_client.get(f"{prefix}/web/inventory/{product_id}/edit")
+        assert f'src="{photo_url}"' in edit.text
+        photo = web_client.get(photo_url)
+        assert photo.status_code == httpx.codes.OK
+        assert photo.headers["content-type"] == "image/jpeg"
+        assert photo.content == photo_path.read_bytes()
+        with Image.open(BytesIO(photo.content)) as saved:
+            assert max(saved.size) == max(PHOTO_SIZE)
+            assert not saved.getexif()
+            if image_format == "JPEG":
+                assert saved.height > saved.width
+
+        updated = web_client.post(
+            f"{prefix}/web/inventory/{product_id}", data=_html_form_payload(product_name="Skyr")
+        )
+        assert updated.status_code == httpx.codes.SEE_OTHER
+        assert web_client.get(photo_url).content == photo.content
+
+        if delete_via_api:
+            result = web_client.delete(
+                f"{prefix}/inventory/delete", params={"product_id": product_id}
+            )
+            assert result.status_code == httpx.codes.NO_CONTENT
+        else:
+            result = web_client.post(f"{prefix}/web/inventory/{product_id}/delete")
+            assert result.status_code == httpx.codes.SEE_OTHER
+
+        assert not photo_path.exists()
+        assert web_client.get(photo_url).status_code == httpx.codes.NOT_FOUND
+
+
+def test_creation_accepts_only_one_photo(client: TestClient, photo_directory: Path) -> None:
+    """Submitting both photo sources preserves form values and saves nothing."""
+    upload = _photo_upload()
+    response = client.post(
+        "/web/inventory",
+        data=_html_form_payload(product_name="Frozen peas"),
+        files={"camera_photo": upload, "product_photo": upload},
+    )
+
+    assert "Choose or take one photo." in response.text
+    assert 'value="Frozen peas"' in response.text
+    assert client.get("/inventory/list").json()["total"] == 0
+    assert not photo_directory.exists()
+
+
+@pytest.mark.parametrize(
+    ("upload", "message"),
+    [
+        (b"not an image", "Choose a valid JPEG, PNG, WebP or HEIC photo."),
+        (b"0" * (10 * 1024 * 1024 + 1), "Choose a photo no larger than 10 MB."),
+    ],
+    ids=["invalid-image", "too-large"],
+)
+def test_invalid_product_photo_keeps_form_data(
+    client: TestClient, photo_directory: Path, upload: bytes, message: str
+) -> None:
+    """Invalid uploads must not create a product or a file."""
+    response = client.post(
+        "/web/inventory",
+        data=_html_form_payload(product_name="Frozen peas"),
+        files={"product_photo": ("photo.jpg", upload, "image/jpeg")},
+    )
+
+    assert response.status_code == httpx.codes.OK
+    assert message in response.text
+    assert 'value="Frozen peas"' in response.text
+    assert "choose the photo again" in response.text
+    assert client.get("/inventory/list").json()["total"] == 0
+    assert not list(photo_directory.glob("*.jpg"))
+
+
+def test_multipart_creation_without_photo(client: TestClient, photo_directory: Path) -> None:
+    """The create form accepts an empty file input."""
+    response = client.post(
+        "/web/inventory",
+        data=_html_form_payload(),
+        files={"product_photo": ("", b"", "application/octet-stream")},
+    )
+
+    assert "Product created successfully" in response.text
+    assert not photo_directory.exists()
+
+
+def test_expiry_confirmation_does_not_save_unconfirmed_photo(
+    client: TestClient, photo_directory: Path
+) -> None:
+    """A date confirmation round trip must not leave an unattached file."""
+    response = client.post(
+        "/web/inventory",
+        data=_html_form_payload(expiry_date_date="03/04/2024"),
+        files={"product_photo": _photo_upload()},
+    )
+
+    assert "Create anyway" in response.text
+    assert "choose the photo again" in response.text
+    assert client.get("/inventory/list").json()["total"] == 0
+    assert not photo_directory.exists()
+
+
+def test_photo_pixel_limit_checked_before_saving(client: TestClient, photo_directory: Path) -> None:
+    """A highly compressed image can exceed the pixel limit within the byte limit."""
+    with Image.new("1", (5001, 5000)) as image, BytesIO() as data:
+        image.save(data, format="PNG")
+        response = client.post(
+            "/web/inventory",
+            data=_html_form_payload(),
+            files={"product_photo": ("large.png", data.getvalue(), "image/png")},
+        )
+
+    assert "Choose a photo no larger than 25 megapixels." in response.text
+    assert not photo_directory.exists()
+
+
+@pytest.mark.parametrize("image_location", [None, "file_path", "product-" + "0" * 32 + ".jpg"])
+def test_missing_product_photo_does_not_break_edit_page(
+    client: TestClient, photo_directory: Path, image_location: str | None
+) -> None:
+    """Legacy rows and missing files must still render the product screen."""
+    product_id = _create_product_through_api(client, "Frozen peas")
+    with SessionLocal.begin() as session:
+        product = session.get(Product, product_id)
+        assert product is not None
+        product.image_location = image_location
+
+    edit = client.get(f"/web/inventory/{product_id}/edit")
+    assert edit.status_code == httpx.codes.OK
+    assert 'class="product-photo"' not in edit.text
+    assert client.get(f"/web/inventory/{product_id}/photo").status_code == httpx.codes.NOT_FOUND
+    assert not photo_directory.exists()
+
+
+def test_product_photo_is_removed_when_create_rolls_back(
+    client: TestClient, photo_directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed commit must not leave the new photo behind."""
+    message = "Simulated database commit failure"
+
+    def fail_commit(_session: Session) -> None:
+        raise SQLAlchemyError(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Session, "commit", fail_commit)
+        with pytest.raises(SQLAlchemyError, match=message):
+            client.post(
+                "/web/inventory",
+                data=_html_form_payload(),
+                files={"product_photo": _photo_upload()},
+            )
+
+    assert client.get("/inventory/list").json()["total"] == 0
+    assert not list(photo_directory.glob("*.jpg"))
