@@ -643,6 +643,9 @@ async def render_inventory_list_fragment(
         limit=limit,
         active_nav="soon" if urgency in {"soon", "expired"} else "inventory",
     )
+    context["current_url"] = _with_query_params(
+        context["filter_action_url"], **_list_query_params(context["filters"])
+    )
     return templates.TemplateResponse(
         request=request, name="inventory/_product_list.html", context=context
     )

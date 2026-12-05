@@ -1,6 +1,8 @@
 """Tests for the server-rendered inventory UI."""
 
+import re
 from datetime import datetime, timedelta
+from html import unescape
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -691,3 +693,53 @@ def test_delete_product_page_removes_product(client: TestClient) -> None:
     assert response.status_code == httpx.codes.OK
     assert "Product deleted successfully" in response.text
     assert "Parsley" not in response.text
+
+
+@pytest.mark.parametrize("root_path", ["", "/frozen-vault"])
+@pytest.mark.parametrize(
+    ("urgency", "page_path"), [("all", "/web/inventory"), ("expired", "/web/inventory/soon")]
+)
+def test_delete_from_refreshed_inventory_returns_full_page(
+    client: TestClient, root_path: str, urgency: str, page_path: str
+) -> None:
+    """Deleting from a refreshed list should retain its filters and return a full page."""
+    product_id = _create_product_through_api(client, "Parsley")
+    with SessionLocal.begin() as session:
+        product = session.get(Product, product_id)
+        assert product is not None
+        product.creation_date = datetime.now(tz=config.brussels_tz) - timedelta(days=365)
+
+    filters = {
+        "q": "Pars",
+        "product_type": ProductTypeEnum.FRUIT.value,
+        "product_location": ProductLocationEnum.REFRIGERATOR.value,
+        "urgency": urgency,
+        "sort": "name_asc",
+        "limit": "20",
+    }
+    with TestClient(client.app, root_path=root_path, follow_redirects=False) as web_client:
+        fragment = web_client.get(f"{root_path}/web/inventory/list", params=filters)
+        assert fragment.status_code == httpx.codes.OK
+        forms = re.findall(
+            r'<form action="([^"]+/delete)"[^>]*>\s*'
+            r'<input type="hidden" name="return_to" value="([^"]+)">',
+            fragment.text,
+        )
+        mobile_form, desktop_form = forms
+        assert mobile_form == desktop_form
+        action, return_to = mobile_form
+        response = web_client.post(action, data={"return_to": unescape(return_to)})
+
+        assert response.status_code == httpx.codes.SEE_OTHER
+        location = urlparse(response.headers["location"])
+        assert location.path == f"{root_path}{page_path}"
+        query = parse_qs(location.query)
+        for key, value in filters.items():
+            assert query[key] == [value]
+
+        page = web_client.get(response.headers["location"])
+        assert page.status_code == httpx.codes.OK
+        assert 'id="inventory-controls"' in page.text
+        assert f'href="{root_path}/static/css/app.css?' in page.text
+        assert "Product deleted successfully" in page.text
+        assert "Parsley" not in page.text
