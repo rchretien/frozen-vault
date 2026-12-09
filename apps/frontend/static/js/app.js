@@ -38,6 +38,10 @@ document.addEventListener("change", (event) => {
       }
     });
   }
+  const filename = photo.form?.querySelector("[data-photo-filename]");
+  if (filename) {
+    filename.textContent = photo.files?.[0]?.name || "";
+  }
 });
 
 const vendorExpiryPicker = document.querySelector("[data-vendor-expiry-picker]");

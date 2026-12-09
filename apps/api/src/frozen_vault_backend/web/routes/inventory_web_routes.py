@@ -66,6 +66,8 @@ def _normalise_filters(
     q: str = "",
     product_type: str = "",
     product_location: str = "",
+    expiry_from: str = "",
+    expiry_to: str = "",
     urgency: str = "all",
     sort: str = "newest",
     limit: int = DEFAULT_LIMIT,
@@ -78,6 +80,8 @@ def _normalise_filters(
         "q": q.strip(),
         "product_type": product_type.strip(),
         "product_location": product_location.strip(),
+        "expiry_from": expiry_from.strip(),
+        "expiry_to": expiry_to.strip(),
         "urgency": safe_urgency,
         "sort": safe_sort,
         "limit": safe_limit,
@@ -90,6 +94,8 @@ def _list_query_params(filters: dict[str, Any], *, limit: int | None = None) -> 
         "q": filters["q"],
         "product_type": filters["product_type"],
         "product_location": filters["product_location"],
+        "expiry_from": filters["expiry_from"],
+        "expiry_to": filters["expiry_to"],
         "urgency": filters["urgency"],
         "sort": filters["sort"],
         "limit": limit if limit is not None else filters["limit"],
@@ -144,6 +150,15 @@ def _redirect_with_flash(
     )
 
 
+def _parse_filter_date(value: str) -> date | None:
+    """Parse the same calendar date format used by the inventory controls."""
+    with suppress(ValueError):
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() == value:
+            return parsed
+    return None
+
+
 def _get_inventory_context(
     *,
     request: Request,
@@ -155,16 +170,28 @@ def _get_inventory_context(
     sort: str,
     limit: int,
     active_nav: str,
+    expiry_from: str = "",
+    expiry_to: str = "",
 ) -> dict[str, Any]:
     """Build the inventory page context shared by full-page and partial renders."""
     filters = _normalise_filters(
         q=q,
         product_type=product_type,
         product_location=product_location,
+        expiry_from=expiry_from,
+        expiry_to=expiry_to,
         urgency=urgency,
         sort=sort,
         limit=limit,
     )
+    start = _parse_filter_date(filters["expiry_from"])
+    end = _parse_filter_date(filters["expiry_to"])
+    expiry_error = None
+    if (filters["expiry_from"] and start is None) or (filters["expiry_to"] and end is None):
+        expiry_error = "Enter a valid date."
+    elif start is not None and end is not None and start > end:
+        expiry_error = "The end date must be on or after the start date."
+
     order_by, ascending = SORT_OPTIONS[filters["sort"]]
     paginated_response = product_crud.get_multi_filtered_paginated(
         session=session,
@@ -173,6 +200,8 @@ def _get_inventory_context(
         name_prefix=filters["q"] or None,
         product_type=filters["product_type"] or None,
         product_location=filters["product_location"] or None,
+        expiry_from=start if expiry_error is None else None,
+        expiry_to=end if expiry_error is None else None,
         urgency=None if filters["urgency"] == "all" else filters["urgency"],
         order_by=order_by,
         ascending=ascending,
@@ -242,12 +271,15 @@ def _get_inventory_context(
         order_by=OrderByEnum.EXPIRY_DATE,
         ascending=True,
     ).total
+    is_soon_view = active_nav == "soon"
+    filter_action_url = _url_path_for(
+        request, "inventory_soon" if is_soon_view else "inventory_home"
+    )
+    default_sort = "expiry" if is_soon_view else "newest"
     load_more_url = None
     if has_more:
-        load_more_url = _url_path_with_query(
-            request,
-            "render_inventory_list_fragment",
-            query_params=_list_query_params(filters, limit=filters["limit"] + LIMIT_STEP),
+        load_more_url = _with_query_params(
+            filter_action_url, **_list_query_params(filters, limit=filters["limit"] + LIMIT_STEP)
         )
 
     current_url = _current_path_with_query(request)
@@ -259,7 +291,12 @@ def _get_inventory_context(
     soon_url = _url_path_with_query(request, "inventory_soon", query_params=soon_params)
     expired_url = _url_path_with_query(request, "inventory_soon", query_params=expired_params)
 
-    is_soon_view = active_nav == "soon"
+    has_filters = bool(
+        filters["q"]
+        or filters["product_type"]
+        or filters["product_location"]
+        or (expiry_error is None and (start is not None or end is not None))
+    )
     page_headline = (
         "Clear the urgent queue." if is_soon_view else "Find, filter, and update items fast."
     )
@@ -280,6 +317,9 @@ def _get_inventory_context(
         "products": products,
         "product_groups": product_groups,
         "filters": filters,
+        "has_filters": has_filters,
+        "can_reset_filters": (has_filters or bool(expiry_error) or filters["sort"] != default_sort),
+        "expiry_error": expiry_error,
         "total": paginated_response.total,
         "soon_count": soon_count,
         "expired_count": expired_count,
@@ -287,12 +327,16 @@ def _get_inventory_context(
         "load_more_url": load_more_url,
         "current_url": current_url,
         "filter_urls": {"all": all_url, "soon": soon_url, "expired": expired_url},
-        "filter_action_url": _url_path_for(
-            request, "inventory_soon" if active_nav == "soon" else "inventory_home"
+        "filter_action_url": filter_action_url,
+        "reset_url": (
+            _with_query_params(filter_action_url, urgency="expired")
+            if filters["urgency"] == "expired"
+            else filter_action_url
         ),
+        "default_sort": default_sort,
         "sort_options": [
             ("newest", "Newest first"),
-            ("expiry", "Expiry soonest"),
+            ("expiry", "Best-quality date (earliest first)"),
             ("name_asc", "Name A-Z"),
             ("name_desc", "Name Z-A"),
         ],
@@ -314,14 +358,14 @@ def _get_inventory_context(
 
 
 def _empty_form_data() -> dict[str, str]:
-    """Return an empty form data dictionary for create views."""
+    """Return the default values for the create form."""
     return {
         "product_name": "",
         "description": "",
         "quantity": "1",
         "unit": ProductUnitEnum.GRAM.value,
         "expiry_date": "",
-        "expiry_date_date": "",
+        "expiry_date_date": format_date_display(datetime.now(tz=config.brussels_tz)),
         "product_location": ProductLocationEnum.BIG_FREEZER.value,
         "product_type": ProductTypeEnum.MEAT.value,
     }
@@ -584,6 +628,8 @@ async def inventory_home(
     q: str = Query(default=""),
     product_type: str = Query(default=""),
     product_location: str = Query(default=""),
+    expiry_from: str = "",
+    expiry_to: str = "",
     urgency: str = Query(default="all"),
     sort: str = Query(default="newest"),
     limit: int = Query(default=DEFAULT_LIMIT, ge=LIMIT_STEP),
@@ -595,6 +641,8 @@ async def inventory_home(
         q=q,
         product_type=product_type,
         product_location=product_location,
+        expiry_from=expiry_from,
+        expiry_to=expiry_to,
         urgency=urgency,
         sort=sort,
         limit=limit,
@@ -610,6 +658,8 @@ async def inventory_soon(
     q: str = Query(default=""),
     product_type: str = Query(default=""),
     product_location: str = Query(default=""),
+    expiry_from: str = "",
+    expiry_to: str = "",
     urgency: str = Query(default="soon"),
     sort: str = Query(default="expiry"),
     limit: int = Query(default=DEFAULT_LIMIT, ge=LIMIT_STEP),
@@ -621,6 +671,8 @@ async def inventory_soon(
         q=q,
         product_type=product_type,
         product_location=product_location,
+        expiry_from=expiry_from,
+        expiry_to=expiry_to,
         urgency=urgency,
         sort=sort,
         limit=limit,
@@ -650,6 +702,8 @@ async def render_inventory_list_fragment(
     q: str = Query(default=""),
     product_type: str = Query(default=""),
     product_location: str = Query(default=""),
+    expiry_from: str = "",
+    expiry_to: str = "",
     urgency: str = Query(default="all"),
     sort: str = Query(default="newest"),
     limit: int = Query(default=DEFAULT_LIMIT, ge=LIMIT_STEP),
@@ -661,6 +715,8 @@ async def render_inventory_list_fragment(
         q=q,
         product_type=product_type,
         product_location=product_location,
+        expiry_from=expiry_from,
+        expiry_to=expiry_to,
         urgency=urgency,
         sort=sort,
         limit=limit,

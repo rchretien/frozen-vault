@@ -142,9 +142,7 @@ dd {
 
 .app-header,
 .top-metrics,
-.product-card-header,
 .card-actions,
-.toolbar-actions-compact,
 .sticky-actions,
 .form-header,
 .list-header,
@@ -254,7 +252,7 @@ dd {
 .eyebrow,
 .metric-label,
 .micro-tag,
-.expiry-sticker-label,
+.card-vendor-expiry-label,
 .row-badge {
   font-size: 0.74rem;
   font-weight: 700;
@@ -263,7 +261,7 @@ dd {
 
 .eyebrow,
 .metric-label,
-.expiry-sticker-label {
+.card-vendor-expiry-label {
   color: var(--text-muted);
 }
 
@@ -291,7 +289,6 @@ dd {
 .header-subtitle,
 .muted-text,
 .hero-copy,
-.toolbar-hint,
 .product-inline-meta,
 .list-summary,
 .field-hint {
@@ -872,13 +869,6 @@ dd {
   padding: 1.1rem;
 }
 
-.inventory-visual {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(14rem, 0.85fr);
-  gap: 1rem;
-  perspective: 60rem;
-}
-
 .inventory-visual-card {
   position: relative;
   border-radius: var(--radius-lg);
@@ -886,33 +876,6 @@ dd {
   background: linear-gradient(180deg, rgba(18, 26, 32, 0.98), rgba(11, 16, 20, 0.97));
   box-shadow: var(--shadow-sm);
   overflow: hidden;
-}
-
-.inventory-visual-card::before {
-  content: "";
-  position: absolute;
-  inset: -35% auto -35% -45%;
-  width: 45%;
-  background: linear-gradient(90deg, transparent, rgba(243, 248, 251, 0.14), transparent);
-  transform: skewX(-18deg) translateX(-120%);
-  pointer-events: none;
-}
-
-.visual-fridge {
-  padding: 0.9rem;
-  animation: fridge-float 6s ease-in-out infinite;
-}
-
-.visual-fridge::before {
-  animation: cold-sheen 4.8s 560ms ease-in-out infinite;
-}
-
-.visual-fridge svg {
-  position: relative;
-  z-index: 1;
-  display: block;
-  width: 100%;
-  height: auto;
 }
 
 .visual-note {
@@ -983,8 +946,7 @@ dd {
 }
 
 .metric-pill,
-.quick-add-fab,
-.expiry-sticker {
+.quick-add-fab {
   border-radius: var(--radius-md);
 }
 
@@ -1184,6 +1146,121 @@ dd {
   transform: translateY(-1px);
   border-color: rgba(88, 199, 243, 0.36);
   color: var(--primary);
+}
+
+.location-filter,
+.inventory-expiry-filter {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.location-filter legend,
+.inventory-expiry-filter legend {
+  margin-bottom: 0.55rem;
+  padding: 0;
+  font-weight: 800;
+}
+
+.location-options,
+.inventory-date-grid,
+.photo-actions {
+  display: grid;
+  gap: 0.55rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+}
+
+.location-option,
+.photo-action {
+  position: relative;
+}
+
+.location-option input,
+.photo-action input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.location-option-label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.85rem;
+  height: 100%;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.location-option-label .app-icon {
+  flex: none;
+  visibility: hidden;
+}
+
+.location-option:hover .location-option-label {
+  border-color: var(--primary);
+}
+
+.location-option input:checked + .location-option-label {
+  border-color: var(--primary-strong);
+  background: var(--primary-strong);
+  color: var(--bg);
+}
+
+.location-option input:checked + .location-option-label .app-icon {
+  visibility: visible;
+}
+
+.location-option input:focus-visible + .location-option-label,
+.photo-action:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.inventory-expiry-filter legend .app-icon {
+  margin-right: 0.3rem;
+  vertical-align: text-bottom;
+  color: var(--primary-strong);
+}
+
+.inventory-date-grid {
+  max-width: 28rem;
+}
+
+.inventory-date-grid input {
+  min-width: 0;
+}
+
+#inventory-expiry-error:not(:empty) {
+  margin-top: 0.45rem;
+}
+
+#inventory-reset:empty {
+  display: none;
+}
+
+.photo-actions {
+  min-width: 0;
+  max-width: 26rem;
+}
+
+.photo-action .app-icon {
+  color: var(--primary-strong);
+}
+
+.photo-filename {
+  color: var(--primary-strong);
+  overflow-wrap: anywhere;
 }
 
 .advanced-filters {
@@ -1591,13 +1668,13 @@ dd {
 }
 
 .row-stack {
-  gap: 0.85rem;
+  gap: 0.6rem;
 }
 
 .product-card {
   display: grid;
-  gap: 1rem;
-  padding: 1rem;
+  gap: 0.5rem;
+  padding: 0.75rem;
   position: relative;
   overflow: hidden;
   background: linear-gradient(180deg, rgba(18, 26, 32, 0.98), rgba(11, 16, 20, 0.97));
@@ -1653,7 +1730,7 @@ dd {
   position: relative;
   z-index: 1;
   display: grid;
-  gap: 0.85rem;
+  gap: 0.35rem;
   border-radius: calc(var(--radius-lg) - 0.2rem);
   color: inherit;
 }
@@ -1687,18 +1764,24 @@ dd {
 }
 
 .product-card-header {
-  align-items: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.85rem;
 }
 
 .product-card-identity {
-  display: grid;
-  gap: 0.35rem;
+  display: flex;
+  flex: 1 1 8rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
-.product-card-topline {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
+.product-card-identity .product-card-icon {
+  flex: none;
+  width: 1.8rem;
+  height: 1.8rem;
 }
 
 .product-card-icon {
@@ -1796,12 +1879,6 @@ dd {
   height: 100%;
 }
 
-.product-card-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-}
-
 .micro-tag {
   min-height: 1.9rem;
   padding: 0.2rem 0.65rem;
@@ -1811,49 +1888,40 @@ dd {
   color: var(--text-muted);
 }
 
-.micro-tag-type {
-  color: var(--text);
-  background: rgba(88, 199, 243, 0.12);
-}
-
 .product-inline-meta {
-  font-size: 0.94rem;
+  font-size: 0.85rem;
 }
 
-.expiry-sticker {
-  min-width: 9.25rem;
-  padding: 0.75rem 0.85rem;
-  border: 1px solid var(--border);
-  background: rgba(11, 16, 20, 0.76);
+.card-vendor-expiry {
+  display: grid;
+  margin-inline-start: auto;
+  color: var(--primary-strong);
+  text-align: end;
 }
 
-.expiry-sticker strong {
-  display: block;
-  margin-top: 0.15rem;
-  font-size: 0.95rem;
-  line-height: 1.25;
-}
-
-.expiry-sticker time {
+.product-card time {
   white-space: nowrap;
 }
 
-.expiry-sticker.expired {
-  background: var(--danger-soft);
-  border-color: rgba(255, 111, 125, 0.3);
-  color: var(--danger);
+.card-vendor-expiry time {
+  font-size: 1.2rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
 }
 
-.expiry-sticker.expiring-soon {
-  background: var(--warning-soft);
-  border-color: rgba(246, 199, 107, 0.3);
-  color: var(--warning);
+.product-card-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.65rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
 }
 
-.expiry-sticker.fresh {
-  background: var(--success-soft);
-  border-color: rgba(110, 231, 200, 0.3);
-  color: var(--success);
+.product-card-details .inventory-status-badge {
+  min-height: 0;
+  padding: 0 0.45rem;
 }
 
 .card-actions {
@@ -1867,10 +1935,6 @@ dd {
 
 .desktop-card-actions {
   display: none;
-}
-
-.toolbar-actions {
-  display: flex;
 }
 
 .card-actions form,
@@ -1944,16 +2008,6 @@ dd {
 .empty-state {
   justify-items: start;
   padding: 1.25rem;
-}
-
-.empty-state-visual {
-  width: min(10rem, 100%);
-}
-
-.empty-state-visual svg {
-  display: block;
-  width: 100%;
-  height: auto;
 }
 
 .empty-state-actions {
@@ -2205,18 +2259,13 @@ textarea:focus-visible,
   background: rgba(24, 35, 43, 0.9);
 }
 
-.inventory-visual-card::before {
-  background: linear-gradient(90deg, transparent, rgba(255, 236, 205, 0.14), transparent);
-}
-
 .visual-stat-row,
 .input-with-icon,
 .urgency-tab,
 .field-group input,
 .field-group select,
 .field-group textarea,
-.micro-tag,
-.expiry-sticker {
+.micro-tag {
   border-color: var(--border);
   background: rgba(11, 16, 20, 0.76);
 }
@@ -2231,7 +2280,6 @@ textarea:focus-visible,
 
 .metric-pill.is-primary,
 .urgency-tab.is-active,
-.micro-tag-type,
 .row-badge,
 .bottom-nav-link.is-active {
   background: linear-gradient(180deg, rgba(88, 199, 243, 0.18), rgba(110, 231, 200, 0.08));
@@ -2241,19 +2289,16 @@ textarea:focus-visible,
 
 .urgency-pill.is-danger,
 .inventory-status-badge.expired,
-.expiry-sticker.expired,
 .danger-button {
   border-color: rgba(255, 111, 125, 0.3);
 }
 
 .urgency-pill.is-warning,
-.inventory-status-badge.expiring-soon,
-.expiry-sticker.expiring-soon {
+.inventory-status-badge.expiring-soon {
   border-color: rgba(255, 210, 125, 0.3);
 }
 
-.inventory-status-badge.fresh,
-.expiry-sticker.fresh {
+.inventory-status-badge.fresh {
   border-color: rgba(142, 232, 173, 0.3);
 }
 
@@ -2397,29 +2442,6 @@ textarea:focus-visible,
   }
 }
 
-@keyframes fridge-float {
-  0%,
-  100% {
-    transform: translateY(0) rotateX(0deg);
-  }
-
-  50% {
-    transform: translateY(-5px) rotateX(1.4deg);
-  }
-}
-
-@keyframes cold-sheen {
-  0%,
-  30% {
-    transform: skewX(-18deg) translateX(-120%);
-  }
-
-  72%,
-  100% {
-    transform: skewX(-18deg) translateX(360%);
-  }
-}
-
 @keyframes stat-pop {
   from {
     opacity: 0;
@@ -2532,9 +2554,7 @@ textarea:focus-visible,
 @media (max-width: 720px) {
   .app-header,
   .top-metrics,
-  .product-card-header,
   .card-actions,
-  .toolbar-actions-compact,
   .sticky-actions,
   .form-header,
   .list-header,
@@ -2544,10 +2564,6 @@ textarea:focus-visible,
   }
 
   .control-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .inventory-visual {
     grid-template-columns: 1fr;
   }
 
@@ -2577,11 +2593,6 @@ textarea:focus-visible,
 
   .list-summary {
     text-align: left;
-  }
-
-  .expiry-sticker {
-    width: 100%;
-    min-width: 0;
   }
 
   .inventory-mobile-group {

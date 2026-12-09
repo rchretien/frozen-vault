@@ -2,7 +2,7 @@
 
 import logging
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from difflib import SequenceMatcher
 from typing import Any, BinaryIO
 from unicodedata import normalize
@@ -369,11 +369,13 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         name_prefix: str | None = None,
         product_location: str | None = None,
         product_type: str | None = None,
+        expiry_from: date | None = None,
+        expiry_to: date | None = None,
         urgency: str | None = None,
         ascending: bool = False,
         order_by: OrderByEnum = OrderByEnum.ID,
     ) -> Any:
-        """Get products filtered by name prefix, location, and type with pagination."""
+        """Get products matching the inventory filters with pagination."""
         order_by_expression = self._get_order_by_expression(order_by, ascending)
 
         data_statement = select(self.model)
@@ -396,6 +398,16 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
             if prefix:
                 data_statement = data_statement.where(self.model.name.ilike(f"{prefix}%"))
                 count_statement = count_statement.where(self.model.name.ilike(f"{prefix}%"))
+
+        # Vendor expiry is stored as a local wall-clock timestamp.
+        if expiry_from is not None:
+            lower_bound = self.model.expiry_date >= datetime.combine(expiry_from, time.min)
+            data_statement = data_statement.where(lower_bound)
+            count_statement = count_statement.where(lower_bound)
+        if expiry_to is not None:
+            upper_bound = self.model.expiry_date <= datetime.combine(expiry_to, time.max)
+            data_statement = data_statement.where(upper_bound)
+            count_statement = count_statement.where(upper_bound)
 
         def quality_date(product: Product) -> datetime:
             return calculate_best_quality_until(

@@ -4,7 +4,27 @@
     class="inventory-controls"
     action="{{ filter_action_url }}"
     method="get"
+    hx-get="{{ filter_action_url }}"
+    hx-trigger="submit, change target:.inventory-filter"
   >
+    <fieldset class="location-filter">
+      <legend>Storage location</legend>
+      <div class="location-options">
+        {% for option in [''] + product_location_options %}
+          <label class="location-option">
+            <input class="inventory-filter" type="radio" name="product_location" value="{{ option }}"
+                   {% if filters.product_location == option %}checked{% endif %}>
+            <span class="location-option-label">
+              {% set icon_name = 'check-circle' %}
+              {% set icon_class = 'app-icon app-icon-sm' %}
+              {% include 'partials/_heroicon.html' %}
+              {{ product_location_label(option) if option else 'All locations' }}
+            </span>
+          </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+
     <label class="field-group search-group" data-product-name-field>
       <span>Search products</span>
       <div class="input-with-icon">
@@ -24,24 +44,43 @@
           aria-expanded="false"
           data-product-name-autocomplete
           data-autocomplete-url="{{ url_path_for(request, 'get_product_names_starting_with') }}"
-          hx-get="{{ url_path_for(request, 'render_inventory_list_fragment') }}"
+          hx-get="{{ filter_action_url }}"
           hx-trigger="keyup changed delay:300ms, search, change"
-          hx-target="#inventory-results"
-          hx-swap="outerHTML"
           hx-include="#inventory-controls"
-          hx-push-url="true"
         >
       </div>
       <div id="product-name-suggestions" class="product-name-suggestions" role="listbox" hidden></div>
     </label>
 
-    <div class="urgency-tabs" aria-label="Inventory scope">
+    <nav id="inventory-scope" class="urgency-tabs" aria-label="Inventory scope">
       <a class="urgency-tab {% if filters.urgency == 'all' %}is-active{% endif %}" href="{{ filter_urls.all }}" {% if filters.urgency == 'all' %}aria-current="page"{% endif %}>All</a>
       <a class="urgency-tab {% if filters.urgency == 'soon' %}is-active{% endif %}" href="{{ filter_urls.soon }}" {% if filters.urgency == 'soon' %}aria-current="page"{% endif %}>Soon</a>
       <a class="urgency-tab {% if filters.urgency == 'expired' %}is-active{% endif %}" href="{{ filter_urls.expired }}" {% if filters.urgency == 'expired' %}aria-current="page"{% endif %}>Expired</a>
-    </div>
+    </nav>
 
-    <details class="advanced-filters" {% if filters.product_type or filters.product_location or filters.sort != 'newest' %}open{% endif %}>
+    <fieldset class="inventory-expiry-filter">
+      <legend>
+        {% set icon_name = 'calendar-days' %}
+        {% set icon_class = 'app-icon app-icon-sm' %}
+        {% include 'partials/_heroicon.html' %}
+        Vendor expiry
+      </legend>
+      <div class="inventory-date-grid">
+        <label class="field-group">
+          <span>From</span>
+          <input class="inventory-filter" type="date" name="expiry_from" value="{{ filters.expiry_from }}"
+                 aria-label="Vendor expiry from" aria-describedby="inventory-expiry-error">
+        </label>
+        <label class="field-group">
+          <span>To</span>
+          <input class="inventory-filter" type="date" name="expiry_to" value="{{ filters.expiry_to }}"
+                 aria-label="Vendor expiry to" aria-describedby="inventory-expiry-error">
+        </label>
+      </div>
+      <p id="inventory-expiry-error" class="field-error" aria-live="polite">{% if expiry_error %}{{ expiry_error }} Vendor expiry filter was not applied.{% endif %}</p>
+    </fieldset>
+
+    <details class="advanced-filters" {% if filters.product_type or filters.sort != default_sort %}open{% endif %}>
       <summary>
         {% set icon_name = 'funnel' %}
         {% set icon_class = 'app-icon app-icon-sm' %}
@@ -52,15 +91,7 @@
       <div class="control-grid compact-grid">
         <label class="field-group">
           <span>Sort</span>
-          <select
-            name="sort"
-            hx-get="{{ url_path_for(request, 'render_inventory_list_fragment') }}"
-            hx-trigger="change"
-            hx-target="#inventory-results"
-            hx-swap="outerHTML"
-            hx-include="#inventory-controls"
-            hx-push-url="true"
-          >
+          <select class="inventory-filter" name="sort">
             {% for option_value, option_label in sort_options %}
               <option value="{{ option_value }}" {% if filters.sort == option_value %}selected{% endif %}>{{ option_label }}</option>
             {% endfor %}
@@ -69,15 +100,7 @@
 
         <label class="field-group">
           <span>Type</span>
-          <select
-            name="product_type"
-            hx-get="{{ url_path_for(request, 'render_inventory_list_fragment') }}"
-            hx-trigger="change"
-            hx-target="#inventory-results"
-            hx-swap="outerHTML"
-            hx-include="#inventory-controls"
-            hx-push-url="true"
-          >
+          <select class="inventory-filter" name="product_type">
             <option value="">All types</option>
             {% for option in product_type_options %}
               <option value="{{ option }}" {% if filters.product_type == option %}selected{% endif %}>{{ product_type_option_label(option) }}</option>
@@ -85,39 +108,22 @@
           </select>
         </label>
 
-        <label class="field-group">
-          <span>Location</span>
-          <select
-            name="product_location"
-            hx-get="{{ url_path_for(request, 'render_inventory_list_fragment') }}"
-            hx-trigger="change"
-            hx-target="#inventory-results"
-            hx-swap="outerHTML"
-            hx-include="#inventory-controls"
-            hx-push-url="true"
-          >
-            <option value="">All locations</option>
-            {% for option in product_location_options %}
-              <option value="{{ option }}" {% if filters.product_location == option %}selected{% endif %}>{{ option }}</option>
-            {% endfor %}
-          </select>
-        </label>
       </div>
     </details>
 
-    <input type="hidden" name="limit" value="{{ filters.limit }}">
+    <input type="hidden" id="inventory-limit" name="limit" value="{{ filters.limit }}">
     <input type="hidden" name="urgency" value="{{ filters.urgency }}">
-    
-    {% if filters.q or filters.product_type or filters.product_location or filters.sort != 'newest' %}
-      <div class="toolbar-actions toolbar-actions-compact">
-        <a class="utility-link" href="{{ url_path_for(request, 'inventory_home') if active_nav == 'inventory' else url_path_for(request, 'inventory_soon') }}">
+    <noscript><button class="secondary-button" type="submit">Apply filters</button></noscript>
+
+    <div id="inventory-reset">
+      {%- if can_reset_filters %}
+        <a class="utility-link" href="{{ reset_url }}">
           {% set icon_name = 'arrow-path' %}
           {% set icon_class = 'app-icon app-icon-sm' %}
           {% include 'partials/_heroicon.html' %}
           <span>Reset view</span>
         </a>
-        <p class="muted-text toolbar-hint">Results refresh automatically when filters change.</p>
-      </div>
-    {% endif %}
+      {% endif -%}
+    </div>
   </form>
 </section>

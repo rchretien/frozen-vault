@@ -4,14 +4,22 @@
 {% block meta_description %}{{ page_meta_description }}{% endblock %}
 
 {% block content %}
-  <section class="screen-stack">
+  {# Restore filter inputs from the URL rather than a cached DOM snapshot. #}
+  <section class="screen-stack"
+           hx-target="#inventory-results"
+           hx-select="#inventory-results"
+           hx-select-oob="#inventory-scope,#inventory-page-actions,#inventory-header-action,#bottom-nav-add,#inventory-expiry-error:innerHTML,#inventory-reset,#inventory-limit"
+           hx-swap="outerHTML"
+           hx-push-url="true"
+           hx-history="false"
+           hx-sync="#inventory-controls:replace">
     <section class="inventory-page-header panel" aria-label="Inventory header">
       <div>
         <p class="eyebrow">{{ page_eyebrow }}</p>
         <h2 class="screen-headline">{{ page_headline }}</h2>
         <p class="hero-copy">{{ page_copy }}</p>
       </div>
-      <div class="inventory-page-actions">
+      <div id="inventory-page-actions" class="inventory-page-actions">
         <div class="metric-pill is-primary compact-metric">
           <span class="metric-label">Tracked items</span>
           <strong>{{ total }}</strong>

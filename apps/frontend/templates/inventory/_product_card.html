@@ -17,27 +17,30 @@
   </div>
 
   <article class="product-card {{ expiry_status(product.best_quality_until) }} tone-{{ type_visual.tone }}" data-swipe-surface>
-    <a class="product-card-main" href="{{ edit_url }}" aria-label="Edit {{ product.product_name }}">
+    <a class="product-card-main" href="{{ edit_url }}" aria-label="Edit {{ product.product_name }}" aria-describedby="vendor-expiry-{{ product.id }}">
       <div class="product-card-header">
         <div class="product-card-identity">
-          <div class="product-card-topline">
-            <span class="product-card-icon" aria-hidden="true">
-              {% include 'partials/_product_type_icon.html' %}
-            </span>
-            <div class="product-card-tags">
-              <span class="micro-tag">{{ product_location_label(product.product_location) }}</span>
-              <span class="micro-tag micro-tag-type">{{ type_visual.label }}</span>
-            </div>
+          <span class="product-card-icon" aria-hidden="true">
+            {% include 'partials/_product_type_icon.html' %}
+          </span>
+          <div>
+            <h3>{{ product.product_name }}</h3>
+            <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</p>
           </div>
-          <h3>{{ product.product_name }}</h3>
-          <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}{% if product.description %} · {{ product.description }}{% endif %}</p>
         </div>
-        <div class="expiry-sticker {{ expiry_status(product.best_quality_until) }}">
-          <span class="expiry-sticker-label">{{ expiry_status_label(product.best_quality_until) }}</span>
-          <strong>Best quality until <time datetime="{{ product.best_quality_until.date().isoformat() }}">{{ format_date_display(product.best_quality_until) }}</time></strong>
-          <strong>Vendor expiry <time datetime="{{ product.expiry_date.date().isoformat() }}">{{ format_date_display(product.expiry_date) }}</time></strong>
+        <div class="card-vendor-expiry" id="vendor-expiry-{{ product.id }}">
+          <span class="card-vendor-expiry-label">Vendor expiry</span>
+          <time datetime="{{ product.expiry_date.date().isoformat() }}">{{ format_date_display(product.expiry_date) }}</time>
         </div>
       </div>
+      <div class="product-card-details">
+        <span>{{ product_location_label(product.product_location) }} · {{ type_visual.label }}</span>
+        <span>Best quality until <time datetime="{{ product.best_quality_until.date().isoformat() }}">{{ format_date_display(product.best_quality_until) }}</time></span>
+        <span class="inventory-status-badge {{ expiry_status(product.best_quality_until) }}">{{ expiry_status_label(product.best_quality_until) }}</span>
+      </div>
+      {% if product.description %}
+        <p class="product-inline-meta">{{ product.description }}</p>
+      {% endif %}
     </a>
 
     <div class="card-actions utility-actions desktop-card-actions">
