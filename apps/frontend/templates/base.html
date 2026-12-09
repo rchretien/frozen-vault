@@ -49,7 +49,7 @@
               {% include 'partials/_heroicon.html' %}
               <span>Inventory</span>
             </a>
-          {% else %}
+          {% elif active_nav != 'analytics' %}
             <a class="header-action" href="{{ url_path_for(request, 'home_page') }}">
               {% set icon_name = 'home' %}
               {% set icon_class = 'app-icon app-icon-sm' %}

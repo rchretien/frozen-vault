@@ -54,7 +54,7 @@ SORT_OPTIONS = {
     "name_desc": (OrderByEnum.NAME, False),
 }
 FREEZER_ANALYTICS_SCOPES = {
-    "all": ("all", "All Freezers"),
+    "all": ("all", "All locations"),
     "big-freezer": (ProductLocationEnum.BIG_FREEZER.value, "Big Freezer"),
     "small-freezer": (ProductLocationEnum.SMALL_FREEZER.value, "Small Freezer"),
     "refrigerator": (ProductLocationEnum.REFRIGERATOR.value, "Refrigerator"),
@@ -588,7 +588,7 @@ async def home_page(request: Request, session: SessionDependency) -> HTMLRespons
 def freezer_analytics_page(
     request: Request, session: SessionDependency, scope: Annotated[str, Query()] = "all"
 ) -> HTMLResponse:
-    """Render freezer analytics for the combined or individual freezer scope."""
+    """Render inventory analytics for all locations or the selected location."""
     selected_scope = scope if scope in FREEZER_ANALYTICS_SCOPES else "all"
     summary_key, scope_label = FREEZER_ANALYTICS_SCOPES[selected_scope]
     analytics = product_crud.get_freezer_analytics(session=session)
@@ -605,18 +605,23 @@ def freezer_analytics_page(
         }
         for key, (analytics_key, label) in FREEZER_ANALYTICS_SCOPES.items()
     ]
+    comparison_locations = [
+        (label, analytics[location_key]["detailed_type_totals"])
+        for location_key, label in FREEZER_ANALYTICS_SCOPES.values()
+        if selected_scope == "all" and location_key != "all"
+    ]
     return templates.TemplateResponse(
         request=request,
         name="analytics/index.html",
         context={
             "active_nav": "analytics",
-            "screen_title": "Freezer analytics",
-            "screen_subtitle": "Compare stored quantities and expiry dates by freezer.",
+            "screen_title": "Inventory dashboard",
+            "screen_subtitle": "See what you have in each freezer and the refrigerator.",
             "scope_label": scope_label,
             "selected_scope": selected_scope,
             "scope_options": scope_options,
             "summary": summary,
-            "inventory_url": _url_path_for(request, "inventory_home"),
+            "comparison_locations": comparison_locations,
         },
     )
 

@@ -543,8 +543,6 @@ dd {
   align-items: stretch;
 }
 
-.home-freezer-preview-header,
-.analytics-header,
 .analytics-chart-header,
 .analytics-bar-heading,
 .analytics-bar-identity,
@@ -553,8 +551,6 @@ dd {
   align-items: center;
 }
 
-.home-freezer-preview-header,
-.analytics-header,
 .analytics-chart-header,
 .analytics-bar-heading {
   justify-content: space-between;
@@ -563,10 +559,6 @@ dd {
 
 .analytics-screen {
   gap: 1.25rem;
-}
-
-.analytics-header {
-  padding: 1.1rem;
 }
 
 .analytics-scope-tabs {
@@ -580,7 +572,92 @@ dd {
 .analytics-scope-tabs .urgency-tab {
   justify-content: space-between;
   gap: 0.65rem;
+  min-height: 2.75rem;
   border-radius: var(--radius-md);
+}
+
+.analytics-scope-tabs .urgency-tab.is-active {
+  border-color: var(--primary);
+}
+
+.analytics-screen :focus-visible,
+.bottom-nav .bottom-nav-link:focus-visible {
+  outline: 3px solid var(--primary-strong);
+  outline-offset: 3px;
+}
+
+.analytics-screen :focus-visible {
+  scroll-margin-bottom: 6rem;
+}
+
+.stock-overview .analytics-chart-header {
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.stock-overview .utility-link {
+  min-height: 2.75rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.stock-type-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stock-type-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3.5fr);
+  align-items: center;
+  gap: 1rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+
+.stock-type-name h3 {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.stock-type-quantities {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.stock-type-quantities.has-comparison {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.stock-type-quantities > div {
+  padding: 0.4rem 0.55rem;
+}
+
+.stock-type-quantities dt,
+.stock-type-empty dd {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.stock-type-quantities dd {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-type-total {
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+}
+
+.stock-type-total dd {
+  color: var(--primary-strong);
+  font-size: 1.1rem;
 }
 
 .analytics-kpi-grid {
@@ -859,6 +936,16 @@ dd {
   color: var(--text);
   font-size: 0.75rem;
   line-height: 1.2;
+}
+
+.expiry-column-label {
+  display: grid;
+  align-content: start;
+  gap: 0.2rem;
+}
+
+.expiry-column-label small {
+  color: var(--danger);
 }
 
 .analytics-empty-state {
@@ -2116,7 +2203,7 @@ dd {
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.5rem;
   padding: 0.75rem 1rem 1rem;
   border-top: 1px solid var(--border);
@@ -2568,16 +2655,35 @@ textarea:focus-visible,
   }
 
   .home-grid,
-  .home-shortcut-grid,
-  .analytics-chart-grid {
+  .home-shortcut-grid {
     grid-template-columns: 1fr;
+  }
+
+  .analytics-chart-grid,
+  .stock-type-row,
+  .stock-type-quantities.has-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stock-type-row {
+    gap: 0.5rem;
+  }
+
+  .stock-type-quantities > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    align-items: baseline;
+  }
+
+  .stock-type-quantities dd {
+    text-align: end;
   }
 
   .home-action-row,
   .inventory-page-actions,
   .home-shortcuts-header,
-  .home-panel-header,
-  .analytics-header {
+  .home-panel-header {
     flex-direction: column;
     align-items: stretch;
   }
@@ -2712,8 +2818,26 @@ textarea:focus-visible,
   }
 
   .bottom-nav {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) repeat(4, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+  }
+
+  .analytics-scope-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .analytics-scope-tabs .urgency-tab {
     gap: 0.35rem;
-    padding-inline: 0.75rem;
+    padding-inline: 0.55rem;
+    overflow-wrap: anywhere;
+  }
+
+  .bottom-nav-link {
+    padding-inline: 0;
+    font-size: 0.7rem;
+    overflow-wrap: anywhere;
   }
 
   .home-list-row {

@@ -6,6 +6,18 @@
   {{ quantity }} {{ product_unit_label(unit, quantity) }}
 {%- endmacro %}
 
+{% macro stock_quantity(row) -%}
+  {%- if row -%}
+    {%- if row.weight_g %}{{ format_weight(row.weight_g) }}{% endif -%}
+    {%- for unit in count_units if row[unit] -%}
+      {%- if row.weight_g or not loop.first %} + {% endif -%}
+      {{- analytics_count(unit, row[unit]) -}}
+    {%- endfor -%}
+  {%- else -%}
+    None in stock
+  {%- endif -%}
+{%- endmacro %}
+
 {% macro analytics_heading_quantity(row) -%}
   {% if row.weight_g %}
     {{ format_weight(row.weight_g) }}
@@ -42,29 +54,71 @@
   </div>
 {% endmacro %}
 
-{% block title %}Freezer analytics · FrozenVault{% endblock %}
-{% block meta_description %}Compare freezer quantities by category, product name, and expiry date in FrozenVault.{% endblock %}
+{% block title %}Inventory dashboard · FrozenVault{% endblock %}
+{% block meta_description %}Compare inventory quantities by product type and storage location, and see what expires when.{% endblock %}
 
 {% block content %}
   <section class="screen-stack analytics-screen">
-    <section class="panel analytics-header" aria-labelledby="analytics-title">
-      <div>
-        <p class="eyebrow">Stored inventory</p>
-        <h2 id="analytics-title" class="screen-headline">{{ scope_label }} overview</h2>
-        <p class="hero-copy">Compare categories and product groups with separate totals for each unit.</p>
-      </div>
-      <a class="secondary-button" href="{{ inventory_url }}">Open inventory</a>
-    </section>
-
-    <nav class="urgency-tabs analytics-scope-tabs" aria-label="Freezer analytics scope">
+    <nav class="urgency-tabs analytics-scope-tabs" aria-label="Storage location">
       {% for option in scope_options %}
-        <a class="urgency-tab {% if option.key == selected_scope %}is-active{% endif %}" href="{{ option.url }}" {% if option.key == selected_scope %}aria-current="page"{% endif %}>
+        <a class="urgency-tab {% if option.key == selected_scope %}is-active{% endif %}" href="{{ option.url }}" aria-label="{{ option.label }}: {{ option.entry_count }} tracked entr{% if option.entry_count == 1 %}y{% else %}ies{% endif %}" {% if option.key == selected_scope %}aria-current="page"{% endif %}>
           <span>{{ option.label }}</span>
           <strong>{{ option.entry_count }}</strong>
         </a>
       {% endfor %}
     </nav>
 
+    {% if summary.entry_count %}
+      <section class="panel analytics-chart stock-overview" aria-labelledby="stock-by-type-title">
+        <div class="analytics-chart-header">
+          <div>
+            <p class="eyebrow">{{ scope_label }} overview</p>
+            <h2 id="stock-by-type-title" class="section-title">Stock by product type</h2>
+          </div>
+          <a class="utility-link" href="#inventory-details">Jump to charts</a>
+        </div>
+        <p class="analytics-chart-note">Totals include expired items still in inventory. Each unit is listed separately.</p>
+        <ul class="stock-type-list" role="list">
+          {% for product_type, totals in summary.detailed_type_totals | dictsort %}
+            {% set type_visual = product_type_visual(product_type) %}
+            <li class="stock-type-row">
+              <div class="analytics-bar-identity stock-type-name">
+                <span class="product-card-icon analytics-type-icon" aria-hidden="true">
+                  {% include 'partials/_product_type_icon.html' %}
+                </span>
+                <h3>{{ type_visual.label }}</h3>
+              </div>
+              <dl class="stock-type-quantities{% if comparison_locations %} has-comparison{% endif %}">
+                <div class="stock-type-total">
+                  <dt>Total</dt>
+                  <dd>{{ stock_quantity(totals) }}</dd>
+                </div>
+                {% for label, location_totals in comparison_locations %}
+                  {% set location_quantity = location_totals.get(product_type) %}
+                  <div{% if not location_quantity %} class="stock-type-empty"{% endif %}>
+                    <dt>{{ label }}</dt>
+                    <dd>{{ stock_quantity(location_quantity) }}</dd>
+                  </div>
+                {% endfor %}
+              </dl>
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% else %}
+      <section class="panel analytics-empty-state" aria-labelledby="stock-empty-title">
+        {% set icon_name = 'archive-box' %}
+        {% set icon_class = 'app-icon app-icon-lg' %}
+        {% include 'partials/_heroicon.html' %}
+        <div>
+          <p class="eyebrow">{{ scope_label }} overview</p>
+          <h2 id="stock-empty-title" class="section-title">No products in this scope</h2>
+          <p class="muted-text">Add products to start tracking stock here.</p>
+        </div>
+      </section>
+    {% endif %}
+
+    <h2 id="inventory-details" class="section-title" tabindex="-1">Inventory details</h2>
     <dl class="analytics-kpi-grid" aria-label="{{ scope_label }} key metrics">
       <div class="metric-pill analytics-kpi is-primary">
         <dt class="metric-label">Tracked entries</dt>
@@ -87,7 +141,7 @@
         <dd>{{ summary.pieces }}</dd>
       </div>
       <div class="metric-pill analytics-kpi">
-        <dt class="metric-label">Product types</dt>
+        <dt class="metric-label">Categories</dt>
         <dd>{{ summary.type_count }}</dd>
       </div>
       <div class="metric-pill analytics-kpi">
@@ -183,7 +237,7 @@
           </div>
           <p class="analytics-chart-note">Each bar counts inventory entries expiring on that date.</p>
 
-          <div class="expiry-chart-scroll" role="group" aria-label="Expiry date distribution">
+          <div class="expiry-chart-scroll" role="group" aria-label="Expiry date distribution" tabindex="0">
             <div class="expiry-chart">
               <div class="expiry-y-axis" aria-label="Product count">
                 <strong>{{ summary.max_expiry_count }}</strong>
@@ -193,12 +247,15 @@
               <div class="expiry-columns">
                 {% for bucket in summary.expiry_distribution %}
                   {% set display_date = format_date_display(bucket.date) %}
-                  <div class="expiry-column {% if bucket.is_expired %}is-expired{% endif %}" role="group" aria-label="{{ display_date }}: {{ bucket.entry_count }} product{% if bucket.entry_count != 1 %}s{% endif %}">
+                  <div class="expiry-column {% if bucket.is_expired %}is-expired{% endif %}" role="group" aria-label="{{ display_date }}: {{ bucket.entry_count }} product{% if bucket.entry_count != 1 %}s{% endif %}{% if bucket.is_expired %}, expired{% endif %}">
                     <div class="expiry-bar-area">
                       <strong>{{ bucket.entry_count }}</strong>
                       <span class="expiry-bar" style="--bar-height: {{ bucket.height_percentage }}%" aria-hidden="true"></span>
                     </div>
-                    <time datetime="{{ bucket.date }}">{{ display_date }}</time>
+                    <div class="expiry-column-label">
+                      <time datetime="{{ bucket.date }}">{{ display_date }}</time>
+                      {% if bucket.is_expired %}<small>Expired</small>{% endif %}
+                    </div>
                   </div>
                 {% endfor %}
               </div>
@@ -206,16 +263,6 @@
           </div>
         </section>
       </div>
-    {% else %}
-      <section class="panel analytics-empty-state">
-        {% set icon_name = 'archive-box' %}
-        {% set icon_class = 'app-icon app-icon-lg' %}
-        {% include 'partials/_heroicon.html' %}
-        <div>
-          <h3 class="section-title">No products in this scope</h3>
-          <p class="muted-text">Add or move products into a freezer to build this overview.</p>
-        </div>
-      </section>
     {% endif %}
   </section>
 {% endblock %}
