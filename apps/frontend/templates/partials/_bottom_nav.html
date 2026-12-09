@@ -11,7 +11,7 @@
     {% include 'partials/_heroicon.html' %}
     <span>Inventory</span>
   </a>
-  <a class="bottom-nav-link {% if active_nav == 'add' %}is-active{% endif %}" href="{{ url_path_for(request, 'new_product_page') }}" {% if active_nav == 'add' %}aria-current="page"{% endif %}>
+  <a id="bottom-nav-add" class="bottom-nav-link {% if active_nav == 'add' %}is-active{% endif %}" href="{{ url_path_for(request, 'new_product_page') }}{% if active_nav in ['inventory', 'soon'] %}?return_to={{ current_url | urlencode }}{% endif %}" {% if active_nav == 'add' %}aria-current="page"{% endif %}>
     {% set icon_name = 'plus' %}
     {% set icon_class = 'bottom-nav-icon' %}
     {% include 'partials/_heroicon.html' %}

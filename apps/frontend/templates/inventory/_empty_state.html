@@ -1,29 +1,7 @@
 <section class="empty-state panel">
-  <div class="empty-state-visual" aria-hidden="true">
-    <svg viewBox="0 0 160 120" role="presentation">
-      <defs>
-        <linearGradient id="emptyFridgeShell" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="var(--primary-strong)"/>
-          <stop offset="55%" stop-color="var(--accent-blueberry)"/>
-          <stop offset="100%" stop-color="var(--primary)"/>
-        </linearGradient>
-        <linearGradient id="emptyFridgeInner" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stop-color="rgba(243, 248, 251, 0.98)"/>
-          <stop offset="100%" stop-color="rgba(226, 239, 248, 0.94)"/>
-        </linearGradient>
-      </defs>
-      <rect x="38" y="12" width="84" height="96" rx="24" fill="url(#emptyFridgeShell)"/>
-      <rect x="48" y="24" width="64" height="72" rx="18" fill="url(#emptyFridgeInner)"/>
-      <rect x="48" y="58" width="64" height="3" rx="1.5" fill="var(--border-strong)"/>
-      <circle cx="68" cy="42" r="8" fill="var(--accent-citrus)"/>
-      <path d="M92 40h12M92 48h10" fill="none" stroke="var(--accent-blueberry)" stroke-linecap="round" stroke-width="4"/>
-      <path d="M54 84c7-8 17-12 30-12 11 0 21 3 29 10" fill="none" stroke="var(--danger)" stroke-linecap="round" stroke-width="5"/>
-    </svg>
-  </div>
-
   <p class="eyebrow">No results</p>
   <h3>
-    {% if filters.q or filters.product_type or filters.product_location %}
+    {% if has_filters %}
       No products match these filters.
     {% elif active_nav == 'soon' %}
       Nothing urgent right now.
@@ -32,7 +10,7 @@
     {% endif %}
   </h3>
   <p class="muted-text">
-    {% if filters.q or filters.product_type or filters.product_location %}
+    {% if has_filters %}
       Try broadening the search, or reset the view to see everything again.
     {% elif active_nav == 'soon' %}
       Good news. Nothing in the current range needs immediate attention.
@@ -41,14 +19,14 @@
     {% endif %}
   </p>
   <div class="empty-state-actions">
-    <a class="primary-button" href="{{ url_path_for(request, 'new_product_page') }}">
+    <a class="primary-button" href="{{ url_path_for(request, 'new_product_page') }}?return_to={{ current_url | urlencode }}">
       {% set icon_name = 'plus' %}
       {% set icon_class = 'app-icon app-icon-sm' %}
       {% include 'partials/_heroicon.html' %}
       <span>Add product</span>
     </a>
-    {% if filters.q or filters.product_type or filters.product_location or filters.sort != 'newest' %}
-      <a class="secondary-button" href="{{ url_path_for(request, 'inventory_home') if active_nav == 'inventory' else url_path_for(request, 'inventory_soon') }}">
+    {% if can_reset_filters %}
+      <a class="secondary-button" href="{{ reset_url }}">
         {% set icon_name = 'arrow-path' %}
         {% set icon_class = 'app-icon app-icon-sm' %}
         {% include 'partials/_heroicon.html' %}

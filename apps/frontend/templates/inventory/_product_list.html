@@ -5,7 +5,7 @@
       <h3 class="section-title">{% if filters.urgency == 'soon' %}Expiring soon{% elif filters.urgency == 'expired' %}Expired items{% else %}Current inventory{% endif %}</h3>
     </div>
     <div class="list-summary">
-      {% if filters.q or filters.product_type or filters.product_location %}
+      {% if has_filters %}
         <p class="muted-text">Filtered view</p>
       {% elif filters.urgency == 'soon' %}
         <p class="muted-text">Items that need attention within the next 3 days</p>
@@ -40,15 +40,16 @@
 
     {% if has_more and load_more_url %}
       <div class="load-more">
-        <button
+        <a
           class="secondary-button wide-button load-more-button"
-          type="button"
+          href="{{ load_more_url }}"
           hx-get="{{ load_more_url }}"
           hx-target="#inventory-results"
+          hx-select="#inventory-results"
           hx-swap="outerHTML"
         >
           Load more
-        </button>
+        </a>
       </div>
     {% endif %}
   {% else %}

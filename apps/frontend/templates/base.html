@@ -36,14 +36,14 @@
               <span>Add</span>
             </a>
           {% elif active_nav == 'inventory' %}
-            <a class="header-action" href="{{ url_path_for(request, 'new_product_page') }}{% if current_url is defined %}?return_to={{ current_url | urlencode }}{% endif %}">
+            <a id="inventory-header-action" class="header-action" href="{{ url_path_for(request, 'new_product_page') }}{% if current_url is defined %}?return_to={{ current_url | urlencode }}{% endif %}">
               {% set icon_name = 'plus' %}
               {% set icon_class = 'app-icon app-icon-sm' %}
               {% include 'partials/_heroicon.html' %}
               <span>Add</span>
             </a>
           {% elif active_nav == 'soon' %}
-            <a class="header-action" href="{{ url_path_for(request, 'inventory_home') }}">
+            <a id="inventory-header-action" class="header-action" href="{{ url_path_for(request, 'inventory_home') }}">
               {% set icon_name = 'squares-2x2' %}
               {% set icon_class = 'app-icon app-icon-sm' %}
               {% include 'partials/_heroicon.html' %}

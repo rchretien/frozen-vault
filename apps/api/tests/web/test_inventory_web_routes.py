@@ -79,6 +79,8 @@ def test_home_page_renders_welcome_dashboard(client: TestClient) -> None:
     assert "Welcome back" in response.text
     assert "Open inventory" in response.text
     assert 'id="inventory-controls"' not in response.text
+    assert "Inventory freshness summary" in response.text
+    assert "fridgeBody" not in response.text
     assert "Home" in response.text
 
 
@@ -349,6 +351,85 @@ def test_inventory_filters_push_state_to_url_and_keep_filter_links(client: TestC
     assert "hx-push-url" in response.text
     assert "q=milk" in response.text
     assert 'role="tablist"' not in response.text
+
+
+@pytest.mark.parametrize("path", ["/web/inventory", "/web/inventory/list"])
+def test_inventory_filters_by_vendor_expiry_and_location(client: TestClient, path: str) -> None:
+    """Include both expiry boundaries and intersect the selected storage location."""
+    day_before = (datetime.now(tz=config.brussels_tz) + timedelta(days=4)).replace(
+        hour=23, minute=59, second=59, microsecond=999999
+    )
+    start = (day_before + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    end = day_before + timedelta(days=2)
+    _create_product_through_api(client, "RangeStart", expiry_date=start)
+    _create_product_through_api(client, "RangeEnd", expiry_date=end)
+    _create_product_through_api(client, "BeforeRange", expiry_date=day_before)
+    _create_product_through_api(client, "AfterRange", expiry_date=end + timedelta(microseconds=1))
+    _create_product_through_api(
+        client, "OtherLocation", ProductLocationEnum.SMALL_FREEZER.value, expiry_date=start
+    )
+
+    response = client.get(
+        path,
+        params={
+            "expiry_from": start.date().isoformat(),
+            "expiry_to": end.date().isoformat(),
+            "product_location": ProductLocationEnum.REFRIGERATOR.value,
+        },
+    )
+
+    assert response.status_code == httpx.codes.OK
+    assert "2 items" in response.text
+    assert "RangeStart" in response.text
+    assert "RangeEnd" in response.text
+    assert "BeforeRange" not in response.text
+    assert "AfterRange" not in response.text
+    assert "OtherLocation" not in response.text
+
+
+def test_inventory_one_sided_expiry_filter_survives_navigation(client: TestClient) -> None:
+    """Keep the end date in urgency and pagination links and count only matching items."""
+    boundary = datetime.now(tz=config.brussels_tz) + timedelta(days=5)
+    for index in range(11):
+        _create_product_through_api(client, f"Matching {index}", expiry_date=boundary)
+    _create_product_through_api(client, "Later", expiry_date=boundary + timedelta(days=1))
+    expiry_to = boundary.date().isoformat()
+
+    response = client.get("/web/inventory", params={"expiry_to": expiry_to})
+
+    assert response.status_code == httpx.codes.OK
+    assert "11 items" in response.text
+    assert "Later" not in response.text
+    html = unescape(response.text)
+    soon_queries = re.findall(r'href="/web/inventory/soon\?([^"]+)', html)
+    more_link = re.search(r'class="[^"]*load-more-button"\s+href="/web/inventory\?([^"]+)', html)
+    assert any(parse_qs(query).get("expiry_to") == [expiry_to] for query in soon_queries)
+    assert more_link is not None
+    more_query = parse_qs(more_link[1])
+    assert more_query["expiry_to"] == [expiry_to]
+    assert more_query["limit"] == ["20"]
+
+
+@pytest.mark.parametrize("expiry_from", ["2026-12-10", "invalid"])
+def test_inventory_shows_inline_error_for_invalid_expiry_range(
+    client: TestClient, expiry_from: str
+) -> None:
+    """Explain malformed and reversed ranges on the inventory page."""
+    response = client.get(
+        "/web/inventory", params={"expiry_from": expiry_from, "expiry_to": "2026-12-09"}
+    )
+
+    assert response.status_code == httpx.codes.OK
+    assert "Vendor expiry filter was not applied." in response.text
+
+
+def test_inventory_date_only_filter_has_a_filtered_empty_state(client: TestClient) -> None:
+    """Distinguish a range with no matches from an empty inventory."""
+    response = client.get("/web/inventory", params={"expiry_to": "2020-01-01"})
+
+    assert response.status_code == httpx.codes.OK
+    assert "No products match these filters." in response.text
+    assert "Reset view" in response.text
 
 
 def test_bottom_navigation_marks_current_page_for_assistive_tech(client: TestClient) -> None:
