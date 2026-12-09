@@ -52,15 +52,21 @@
       {% if not is_edit %}
         <div class="field-group" role="group" aria-labelledby="product-photo-label">
           <span id="product-photo-label">Product photo (optional)</span>
-          {% for field, label in [('camera_photo', 'Take photo'), ('product_photo', 'Choose photo')] %}
-            <label class="field-group">
-              <span>{{ label }}</span>
-              <input type="file" name="{{ field }}"
-                     {% if field == 'camera_photo' %}accept="image/*" capture="environment"{% else %}accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"{% endif %}
-                     data-max-photo-bytes="{{ max_photo_bytes }}" data-photo-size-error="{{ photo_size_error }}"
-                     aria-describedby="product-photo-hint{% if errors.product_photo %} product-photo-error{% endif %}"{% if errors.product_photo %} aria-invalid="true"{% endif %}>
-            </label>
-          {% endfor %}
+          <div class="photo-actions">
+            {% for field, label, icon in [('camera_photo', 'Take photo', 'camera'), ('product_photo', 'Choose photo', 'photo')] %}
+              <label class="secondary-button photo-action">
+                {% set icon_name = icon %}
+                {% set icon_class = 'app-icon app-icon-sm' %}
+                {% include 'partials/_heroicon.html' %}
+                <span>{{ label }}</span>
+                <input type="file" name="{{ field }}"
+                       {% if field == 'camera_photo' %}accept="image/*" capture="environment"{% else %}accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"{% endif %}
+                       data-max-photo-bytes="{{ max_photo_bytes }}" data-photo-size-error="{{ photo_size_error }}"
+                       aria-describedby="product-photo-hint{% if errors.product_photo %} product-photo-error{% endif %}"{% if errors.product_photo %} aria-invalid="true"{% endif %}>
+              </label>
+            {% endfor %}
+          </div>
+          <small class="photo-filename" data-photo-filename aria-live="polite"></small>
           <small id="product-photo-hint" class="field-hint">
             {% if reselect_photo %}Please choose the photo again or leave it blank to continue without one.{% else %}Choose a photo up to {{ max_photo_mb }} MB.{% endif %}
           </small>

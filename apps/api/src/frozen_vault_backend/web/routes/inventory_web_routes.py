@@ -358,14 +358,14 @@ def _get_inventory_context(
 
 
 def _empty_form_data() -> dict[str, str]:
-    """Return an empty form data dictionary for create views."""
+    """Return the default values for the create form."""
     return {
         "product_name": "",
         "description": "",
         "quantity": "1",
         "unit": ProductUnitEnum.GRAM.value,
         "expiry_date": "",
-        "expiry_date_date": "",
+        "expiry_date_date": format_date_display(datetime.now(tz=config.brussels_tz)),
         "product_location": ProductLocationEnum.BIG_FREEZER.value,
         "product_type": ProductTypeEnum.MEAT.value,
     }

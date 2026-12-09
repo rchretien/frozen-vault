@@ -531,6 +531,7 @@ def test_deployment_status_page_renders_values(
 
 def test_new_product_page_renders_form(client: TestClient) -> None:
     """The add-product page should render the shared product form."""
+    today = datetime.now(tz=config.brussels_tz).strftime("%d/%m/%Y")
     response = client.get("/web/inventory/new")
 
     assert response.status_code == httpx.codes.OK
@@ -544,7 +545,9 @@ def test_new_product_page_renders_form(client: TestClient) -> None:
     assert 'data-autocomplete-url="/inventory/startswith"' in response.text
     assert 'aria-autocomplete="list"' in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
-    assert 'name="expiry_date_date" type="text"' in response.text
+    assert f'name="expiry_date_date" type="text" id="vendor-expiry-date" value="{today}"' in (
+        response.text
+    )
     assert 'type="date" aria-label="Choose vendor expiry date"' in response.text
     assert '<option value="big freezer" selected>' in response.text
     assert 'value="haddock 🐟"' in response.text

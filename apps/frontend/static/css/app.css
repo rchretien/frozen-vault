@@ -1164,17 +1164,20 @@ dd {
 }
 
 .location-options,
-.inventory-date-grid {
+.inventory-date-grid,
+.photo-actions {
   display: grid;
   gap: 0.55rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
 }
 
-.location-option {
+.location-option,
+.photo-action {
   position: relative;
 }
 
-.location-option input {
+.location-option input,
+.photo-action input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1218,7 +1221,8 @@ dd {
   visibility: visible;
 }
 
-.location-option input:focus-visible + .location-option-label {
+.location-option input:focus-visible + .location-option-label,
+.photo-action:has(input:focus-visible) {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
@@ -1243,6 +1247,20 @@ dd {
 
 #inventory-reset:empty {
   display: none;
+}
+
+.photo-actions {
+  min-width: 0;
+  max-width: 26rem;
+}
+
+.photo-action .app-icon {
+  color: var(--primary-strong);
+}
+
+.photo-filename {
+  color: var(--primary-strong);
+  overflow-wrap: anywhere;
 }
 
 .advanced-filters {
