@@ -84,7 +84,7 @@ def test_home_page_renders_welcome_dashboard(client: TestClient) -> None:
     assert "Home" in response.text
 
 
-def test_home_page_summarizes_all_freezers(client: TestClient) -> None:
+def test_home_page_summarizes_all_locations(client: TestClient) -> None:
     """The dashboard should preview combined analytics for every storage location."""
     _create_product_through_api(
         client,
@@ -99,10 +99,11 @@ def test_home_page_summarizes_all_freezers(client: TestClient) -> None:
     response = client.get("/")
 
     assert response.status_code == httpx.codes.OK
-    assert "All Freezers" in response.text
+    assert "All locations" in response.text
     assert 'aria-label="Tracked entries: 3"' in response.text
     assert 'aria-label="Known weight: 1.5 kg"' in response.text
-    assert 'href="/web/analytics"' in response.text
+    assert '<a class="secondary-button" href="/web/analytics">' in response.text
+    assert "View dashboard" in response.text
 
 
 def test_freezer_analytics_page_renders_scoped_unit_safe_charts(client: TestClient) -> None:
@@ -157,7 +158,7 @@ def test_freezer_analytics_page_renders_scoped_unit_safe_charts(client: TestClie
     response = client.get("/web/analytics")
 
     assert response.status_code == httpx.codes.OK
-    assert "All Freezers overview" in response.text
+    assert "All locations overview" in response.text
     assert '<dt class="metric-label">Tracked entries</dt>' in response.text
     assert '<dt class="metric-label">Known weight</dt>' in response.text
     assert '<dt class="metric-label">Boxes</dt>' in response.text
@@ -233,6 +234,75 @@ def test_freezer_analytics_groups_detailed_types_under_broad_categories(client: 
     assert "Chicken" in response.text
     assert "Salmon" in response.text
     assert "Saithe" in response.text
+
+
+def test_inventory_dashboard_compares_exact_types_by_location(client: TestClient) -> None:
+    """Different products of the same type share unit-safe totals across locations."""
+    pork = ProductTypeEnum.PORK
+    grams = ProductUnitEnum.GRAM
+    for name, location, quantity, unit, product_type in (
+        ("Roast", ProductLocationEnum.REFRIGERATOR, 400, grams, ProductTypeEnum.MEAT),
+        ("Ribs", ProductLocationEnum.BIG_FREEZER, 1200, grams, pork),
+        ("Bacon", ProductLocationEnum.BIG_FREEZER, 2, ProductUnitEnum.PIECES, pork),
+        ("Chops", ProductLocationEnum.SMALL_FREEZER, 800, grams, pork),
+    ):
+        product_id = _create_product_through_api(
+            client,
+            name,
+            location.value,
+            quantity=quantity,
+            unit=unit.value,
+            product_type=product_type.value,
+        )
+    with SessionLocal.begin() as session:
+        product = session.get(Product, product_id)
+        assert product is not None
+        product.expiry_date -= timedelta(days=7)
+
+    response = client.get("/web/analytics")
+
+    assert response.status_code == httpx.codes.OK
+    assert 'aria-labelledby="stock-by-type-title"' in response.text
+    overview = response.text.split('aria-labelledby="stock-by-type-title"', 1)[1].split(
+        "</section>", 1
+    )[0]
+    pork_quantities = overview.split(">Pork</h3>", 1)[1].split("</dl>", 1)[0]
+    assert re.findall(r"<dt>(.*?)</dt>\s*<dd>(.*?)</dd>", pork_quantities) == [
+        ("Total", "2 kg + 2 pieces"),
+        ("Big Freezer", "1.2 kg + 2 pieces"),
+        ("Small Freezer", "800 g"),
+        ("Refrigerator", "None in stock"),
+    ]
+    assert ">Meat</h3>" in overview
+    assert ">Expired</small>" in response.text
+
+    small_freezer = client.get("/web/analytics", params={"scope": "small-freezer"})
+
+    scoped_overview = small_freezer.text.split('aria-labelledby="stock-by-type-title"', 1)[1].split(
+        "</section>", 1
+    )[0]
+    assert "<dd>800 g</dd>" in scoped_overview
+    assert ">Meat</h3>" not in scoped_overview
+    assert "2 pieces" not in scoped_overview
+
+
+def test_inventory_dashboard_is_in_primary_navigation(client: TestClient) -> None:
+    """The dashboard is reachable from inventory and marked current on its own page."""
+    nav_link = (
+        r'<a [^>]+href="/web/analytics"(?P<attributes>[^>]*)>\s*'
+        r"<svg[^>]*>.*?</svg>\s*<span>Stats</span>"
+    )
+    inventory = re.search(nav_link, client.get("/web/inventory").text, re.DOTALL)
+    dashboard_page = client.get("/web/analytics").text
+    dashboard = re.search(nav_link, dashboard_page, re.DOTALL)
+
+    assert inventory is not None
+    assert dashboard is not None
+    assert 'aria-current="page"' not in inventory["attributes"]
+    assert 'aria-current="page"' in dashboard["attributes"]
+    assert dashboard_page.index("No products in this scope") < dashboard_page.index(
+        "Inventory details"
+    )
 
 
 def test_home_page_uses_path_only_local_urls(client: TestClient) -> None:

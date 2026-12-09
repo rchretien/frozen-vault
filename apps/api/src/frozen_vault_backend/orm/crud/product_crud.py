@@ -228,7 +228,8 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         scope_keys = ("all", *location_values)
         empty_quantities = dict.fromkeys(ANALYTICS_QUANTITIES.values(), 0)
         summaries: dict[str, dict[str, Any]] = {
-            key: {"entry_count": 0, **empty_quantities} for key in scope_keys
+            key: {"entry_count": 0, **empty_quantities, "detailed_type_totals": {}}
+            for key in scope_keys
         }
         type_totals: dict[str, dict[str, dict[str, Any]]] = {key: {} for key in scope_keys}
         name_totals: dict[str, dict[tuple[str, str], dict[str, Any]]] = {
@@ -280,6 +281,10 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
                 type_summary["items"].append(item)
                 type_summary["entry_count"] += 1
                 type_summary[quantity_key] += quantity
+
+                summary["detailed_type_totals"].setdefault(type_value, empty_quantities.copy())[
+                    quantity_key
+                ] += quantity
 
                 name_summary = name_totals[scope_key].setdefault(
                     (type_value, normalised_name),

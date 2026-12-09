@@ -21,17 +21,20 @@
           <a class="secondary-button" href="{{ url_path_for(request, 'inventory_home') }}">
             <span>Open inventory</span>
           </a>
+          <a class="secondary-button" href="{{ freezer_analytics_url }}">
+            {% set icon_name = 'chart-bar' %}
+            {% set icon_class = 'app-icon app-icon-sm' %}
+            {% include 'partials/_heroicon.html' %}
+            <span>View dashboard</span>
+          </a>
         </div>
       </div>
 
       <div class="summary-side">
         {% include 'partials/_inventory_visual.html' %}
 
-        <div class="home-freezer-preview-header">
-          <p class="eyebrow">All Freezers</p>
-          <a class="utility-link" href="{{ freezer_analytics_url }}">Open analytics</a>
-        </div>
-        <nav class="top-metrics" aria-label="All Freezers summary">
+        <p class="eyebrow">All locations</p>
+        <nav class="top-metrics" aria-label="All locations summary">
           <a class="metric-pill is-primary" href="{{ freezer_analytics_url }}" aria-label="Tracked entries: {{ freezer_summary.entry_count }}">
             <span class="metric-label">Tracked entries</span>
             <strong>{{ freezer_summary.entry_count }}</strong>
