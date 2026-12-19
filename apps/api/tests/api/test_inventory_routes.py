@@ -18,6 +18,8 @@ from frozen_vault_backend.orm.enums.base_enums import (
 from frozen_vault_backend.orm.models.db_models import ProductType
 from frozen_vault_backend.orm.schemas.product_schemas import calculate_best_quality_until
 
+OLIVE_OIL_NAME = "Huile d\u2019olive vierge"
+
 
 def _product_payload(**overrides: Any) -> dict[str, Any]:
     """Build a product payload with sensible defaults."""
@@ -259,6 +261,69 @@ def test_get_names_starting_with_escapes_wildcards_and_limits_results(client: Te
     assert wildcard_response.json()["names"] == [{"name": "% Discount"}]
     assert limited_response.status_code == httpx.codes.OK
     assert len(limited_response.json()["names"]) == 10
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("filet de dinde", ["Filet minute de dinde"]),
+        (" HUILE  OLIVE ", [OLIVE_OIL_NAME]),
+        ("olive huile", [OLIVE_OIL_NAME]),
+        ("huile d'olive", [OLIVE_OIL_NAME]),
+        ("creme brulee", ["Crème brûlée"]),
+        ("chou fleur", ["Chou-fleur"]),
+        ("oeufs", ["Œufs frais"]),
+        ("emmetal rape", ["Emmental râpé"]),
+        ("rapee emmental", ["Emmental râpé"]),
+        ("emmantal rape", ["Emmental râpé"]),
+        ("emmenatl rape", ["Emmental râpé"]),
+        ("emmantal raape", []),
+        ("yaourt frais", ["Yaourt à la fraise"]),
+        ("compote sans sucre", ["Compote de pommes sans sucre"]),
+        ("dinde saumon", []),
+        ("f", ["Filet de poulet", "Filet minute de dinde"]),
+        ("   ", []),
+    ],
+)
+def test_search_names_matches_approximate_french_queries(
+    client: TestClient, query: str, expected: list[str]
+) -> None:
+    """Search remembered words without dropping meaningful qualifiers."""
+    for name in [
+        "Filet minute de dinde",
+        "Filet de poulet",
+        OLIVE_OIL_NAME,
+        "Crème brûlée",
+        "Chou-fleur",
+        "Œufs frais",
+        "Emmental râpé",
+        "Yaourt à la fraise",
+        "Yaourt à la framboise",
+        "Compote de pommes sans sucre",
+        "Compote avec sucre",
+    ]:
+        response = client.post("/inventory/create", json=_product_payload(product_name=name))
+        assert response.status_code == httpx.codes.CREATED
+
+    response = client.get("/inventory/search-names", params={"name": query})
+
+    assert response.status_code == httpx.codes.OK
+    assert [result["name"] for result in response.json()["names"]] == expected
+
+
+def test_search_names_ranks_distinct_results_before_limiting(client: TestClient) -> None:
+    """Return closer names first, even when there are more than ten alphabetically earlier hits."""
+    gap_matches = [f"Découpe {index:02} de dinde en filet" for index in range(10)]
+    phrase_matches = ["Filet de dinde", "Filet de dinde rôti"]
+    for name in [*gap_matches, *phrase_matches, "Filet de dinde"]:
+        response = client.post("/inventory/create", json=_product_payload(product_name=name))
+        assert response.status_code == httpx.codes.CREATED
+
+    response = client.get("/inventory/search-names", params={"name": "filet de dinde"})
+
+    assert response.status_code == httpx.codes.OK
+    names = [result["name"] for result in response.json()["names"]]
+    assert names == [*phrase_matches, *gap_matches[:8]]
 
 
 def test_update_product_rejects_vendor_expiry_change(client: TestClient) -> None:

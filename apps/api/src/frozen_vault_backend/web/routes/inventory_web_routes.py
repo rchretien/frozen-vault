@@ -197,7 +197,7 @@ def _get_inventory_context(
         session=session,
         limit=filters["limit"],
         offset=0,
-        name_prefix=filters["q"] or None,
+        name_query=filters["q"],
         product_type=filters["product_type"] or None,
         product_location=filters["product_location"] or None,
         expiry_from=start if expiry_error is None else None,

@@ -43,7 +43,7 @@
           aria-controls="product-name-suggestions"
           aria-expanded="false"
           data-product-name-autocomplete
-          data-autocomplete-url="{{ url_path_for(request, 'get_product_names_starting_with') }}"
+          data-autocomplete-url="{{ url_path_for(request, 'search_product_names') }}"
           hx-get="{{ filter_action_url }}"
           hx-trigger="keyup changed delay:300ms, search, change"
           hx-include="#inventory-controls"

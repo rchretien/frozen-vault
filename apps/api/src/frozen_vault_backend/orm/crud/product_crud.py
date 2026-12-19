@@ -15,6 +15,7 @@ from frozen_vault_backend.config import config
 from frozen_vault_backend.exceptions import InvalidProductLocationError, InvalidProductTypeError
 from frozen_vault_backend.orm.constants import PRODUCT_TYPE_CATEGORY
 from frozen_vault_backend.orm.crud.base_crud import CRUDBase, PaginatedResponse
+from frozen_vault_backend.orm.crud.product_name_search import name_match_rank, name_words
 from frozen_vault_backend.orm.enums.base_enums import (
     OrderByEnum,
     ProductLocationEnum,
@@ -214,6 +215,19 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         )
         return list(scalar_result.all())
 
+    def search_names(self, product_name: str, session: Session) -> list[str]:
+        """Return at most ten distinct names, closest matches first."""
+        query = name_words(product_name)
+        if not query:
+            return []
+
+        names = session.scalars(select(Product.name).group_by(Product.name))
+        matches = [
+            (rank, name) for name in names if (rank := name_match_rank(query, name)) is not None
+        ]
+        matches.sort(key=lambda match: (match[0], match[1].casefold(), match[1]))
+        return [name for _, name in matches[:10]]
+
     def get_freezer_analytics(
         self, session: Session, *, now: datetime | None = None
     ) -> dict[str, dict[str, Any]]:
@@ -371,7 +385,7 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         *,
         limit: int = 100,
         offset: int = 0,
-        name_prefix: str | None = None,
+        name_query: str = "",
         product_location: str | None = None,
         product_type: str | None = None,
         expiry_from: date | None = None,
@@ -379,7 +393,7 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         urgency: str | None = None,
         ascending: bool = False,
         order_by: OrderByEnum = OrderByEnum.ID,
-    ) -> Any:
+    ) -> PaginatedResponse[Product]:
         """Get products matching the inventory filters with pagination."""
         order_by_expression = self._get_order_by_expression(order_by, ascending)
 
@@ -398,12 +412,6 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
             data_statement = data_statement.where(ProductLocation.name == product_location)
             count_statement = count_statement.where(ProductLocation.name == product_location)
 
-        if name_prefix:
-            prefix = name_prefix.strip()
-            if prefix:
-                data_statement = data_statement.where(self.model.name.ilike(f"{prefix}%"))
-                count_statement = count_statement.where(self.model.name.ilike(f"{prefix}%"))
-
         # Vendor expiry is stored as a local wall-clock timestamp.
         if expiry_from is not None:
             lower_bound = self.model.expiry_date >= datetime.combine(expiry_from, time.min)
@@ -419,41 +427,39 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
                 creation_date=product.creation_date, product_type=product.product_type.name
             )
 
-        if urgency in {"soon", "expired"}:
-            products = list(
-                session.scalars(
-                    data_statement.options(*self.recursive_options).order_by(order_by_expression)
-                ).all()
-            )
-            current_time = datetime.now(tz=config.brussels_tz)
-            threshold = current_time + timedelta(days=3)
+        if name_query or urgency in {"soon", "expired"} or order_by == OrderByEnum.EXPIRY_DATE:
+            if order_by != OrderByEnum.EXPIRY_DATE:
+                data_statement = data_statement.order_by(order_by_expression)
+            products = list(session.scalars(data_statement.options(*self.recursive_options)))
 
-            if urgency == "expired":
-                products = [product for product in products if quality_date(product) < current_time]
-            else:
+            if name_query:
+                query = name_words(name_query)
+                # shortcut: score filtered inventory in memory, index names if searches slow down.
                 products = [
                     product
                     for product in products
-                    if current_time <= quality_date(product) <= threshold
+                    if name_match_rank(query, product.name) is not None
                 ]
+
+            if urgency in {"soon", "expired"}:
+                current_time = datetime.now(tz=config.brussels_tz)
+                threshold = current_time + timedelta(days=3)
+                if urgency == "expired":
+                    products = [
+                        product for product in products if quality_date(product) < current_time
+                    ]
+                else:
+                    products = [
+                        product
+                        for product in products
+                        if current_time <= quality_date(product) <= threshold
+                    ]
 
             if order_by == OrderByEnum.EXPIRY_DATE:
                 products.sort(
                     key=lambda product: (quality_date(product), product.id), reverse=not ascending
                 )
 
-            return PaginatedResponse(
-                data=products[offset : offset + limit],
-                total=len(products),
-                offset=offset,
-                limit=limit,
-            )
-
-        if order_by == OrderByEnum.EXPIRY_DATE:
-            products = list(session.scalars(data_statement.options(*self.recursive_options)).all())
-            products.sort(
-                key=lambda product: (quality_date(product), product.id), reverse=not ascending
-            )
             return PaginatedResponse(
                 data=products[offset : offset + limit],
                 total=len(products),
