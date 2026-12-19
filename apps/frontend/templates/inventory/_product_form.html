@@ -66,6 +66,15 @@
               </label>
             {% endfor %}
           </div>
+          <label class="photo-analysis-option">
+            <input type="checkbox" name="analyze_label" value="true"
+                   data-label-analysis-url="{{ label_analysis_url }}"
+                   {% if errors or expiry_warning %}data-preserve-form-values{% endif %}
+                   aria-describedby="photo-analysis-hint"{% if analyze_label %} checked{% endif %}>
+            Analyze label with Gemini
+          </label>
+          <small id="photo-analysis-hint" class="field-hint">When checked, the selected photo is sent to Google Gemini if analysis is available.</small>
+          <small class="field-hint" data-label-analysis-status role="status"></small>
           <small class="photo-filename" data-photo-filename aria-live="polite"></small>
           <small id="product-photo-hint" class="field-hint">
             {% if reselect_photo %}Please choose the photo again or leave it blank to continue without one.{% else %}Choose a photo up to {{ max_photo_mb }} MB.{% endif %}

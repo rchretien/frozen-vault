@@ -1,18 +1,32 @@
 """Server-rendered inventory routes for the mobile web UI."""
 
+import logging
 import re
 from contextlib import suppress
 from datetime import date, datetime
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from google.genai.errors import APIError
 from pydantic import ValidationError
-from starlette.status import HTTP_303_SEE_OTHER, HTTP_404_NOT_FOUND
+from starlette.status import (
+    HTTP_303_SEE_OTHER,
+    HTTP_400_BAD_REQUEST,
+    HTTP_403_FORBIDDEN,
+    HTTP_404_NOT_FOUND,
+    HTTP_503_SERVICE_UNAVAILABLE,
+)
 
 from frozen_vault_backend.api.dependencies.product_dependencies import SessionDependency
 from frozen_vault_backend.api.deployment_info import get_deployment_info
+from frozen_vault_backend.api.product_label import (
+    PRODUCT_LABEL_MODEL,
+    ProductLabelExtraction,
+    extract_product_label,
+)
 from frozen_vault_backend.config import config
 from frozen_vault_backend.exceptions import (
     InvalidExpiryDateError,
@@ -37,16 +51,21 @@ from frozen_vault_backend.product_photos import (
     MAX_PHOTO_BYTES,
     MAX_PHOTO_MB,
     PHOTO_BYTES_ERROR,
+    product_photo_jpeg,
     product_photo_path,
 )
 from frozen_vault_backend.web.templating import expiry_status, format_date_display, templates
 
 inventory_web_router = APIRouter(include_in_schema=False)
+logger = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 10
 LIMIT_STEP = 10
 FORM_ERROR_FLASH = "Product could not be saved. Check the highlighted fields and try again."
 DATE_INPUT_ERROR = "Enter a valid date in DD/MM/YYYY format."
+LABEL_UNAVAILABLE = (
+    "Label analysis is unavailable. You can keep the photo and enter the details manually."
+)
 SORT_OPTIONS = {
     "newest": (OrderByEnum.ID, False),
     "expiry": (OrderByEnum.EXPIRY_DATE, True),
@@ -398,6 +417,7 @@ def _render_form_page(
     return_to: str | None = None,
     product: Product | None = None,
     reselect_photo: bool = False,
+    analyze_label: bool = True,
 ) -> HTMLResponse:
     """Render the shared product form page."""
     form_errors = errors or {}
@@ -432,6 +452,10 @@ def _render_form_page(
             "max_photo_mb": MAX_PHOTO_MB,
             "photo_size_error": PHOTO_BYTES_ERROR,
             "reselect_photo": reselect_photo,
+            "analyze_label": analyze_label,
+            "label_analysis_url": (
+                _url_path_for(request, "analyze_product_label") if config.gemini_api_key else ""
+            ),
             "unit_options": [enum.value for enum in ProductUnitEnum],
             "product_type_options": [enum.value for enum in ProductTypeEnum],
             "product_location_options": [enum.value for enum in ProductLocationEnum],
@@ -752,6 +776,36 @@ async def new_product_page(
     )
 
 
+@inventory_web_router.post("/web/inventory/analyze-label")
+def analyze_product_label(
+    request: Request, photo: Annotated[UploadFile, File()]
+) -> ProductLabelExtraction:
+    """Preview suggestions for a label without saving the photo or product."""
+    origin = request.headers.get("origin")
+    if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+        raise HTTPException(status_code=HTTP_403_FORBIDDEN)
+    if not config.gemini_api_key:
+        raise HTTPException(status_code=HTTP_503_SERVICE_UNAVAILABLE, detail=LABEL_UNAVAILABLE)
+
+    try:
+        image_bytes = product_photo_jpeg(photo.file)
+    except ProductPhotoError as exc:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    try:
+        return extract_product_label(
+            image_bytes=image_bytes,
+            mime_type="image/jpeg",
+            api_key=config.gemini_api_key.get_secret_value(),
+            model=PRODUCT_LABEL_MODEL,
+        )
+    except (APIError, httpx.RequestError, TypeError, ValueError) as exc:
+        logger.warning("Product label analysis failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=HTTP_503_SERVICE_UNAVAILABLE, detail=LABEL_UNAVAILABLE
+        ) from exc
+
+
 @inventory_web_router.post("/web/inventory", response_class=Response, name="create_product_page")
 def create_product_page(
     request: Request,
@@ -768,6 +822,8 @@ def create_product_page(
     return_to: str | None = Form(default=None),
     product_photo: Annotated[UploadFile | None, File()] = None,
     camera_photo: Annotated[UploadFile | None, File()] = None,
+    *,
+    analyze_label: Annotated[bool, Form()] = False,
 ) -> Response:
     """Create a product from the mobile form and redirect back home."""
     safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "home_page"))
@@ -835,6 +891,7 @@ def create_product_page(
         active_nav="add",
         return_to=safe_return_to,
         reselect_photo=bool(photos),
+        analyze_label=analyze_label,
     )
 
 

@@ -5,7 +5,7 @@ from functools import lru_cache
 from os import getenv
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pytz import timezone
 from sqlalchemy import Engine, create_engine
@@ -39,6 +39,7 @@ class Config(BaseSettings):
     brussels_tz_name: str = "Europe/Brussels"
     commit_sha: str | None = None
     product_photo_dir: Path | None = None
+    gemini_api_key: SecretStr | None = None
 
     # Environment specific variables
     environment: str = "local"

@@ -45,17 +45,20 @@ document.addEventListener("change", (event) => {
 });
 
 const vendorExpiryPicker = document.querySelector("[data-vendor-expiry-picker]");
+const vendorExpiryField = vendorExpiryPicker?.form.elements.namedItem("expiry_date_date");
+
+function syncVendorExpiryPicker() {
+  const date = vendorExpiryField.value.trim();
+  vendorExpiryPicker.value = /^\d{2}\/\d{2}\/\d{4}$/.test(date)
+    ? date.split("/").reverse().join("-")
+    : "";
+}
+
 if (vendorExpiryPicker?.type === "date") {
-  const expiryField = vendorExpiryPicker.form.elements.namedItem("expiry_date_date");
-  const syncPicker = () => {
-    vendorExpiryPicker.value = /^\d{2}\/\d{2}\/\d{4}$/.test(expiryField.value.trim())
-      ? expiryField.value.trim().split("/").reverse().join("-")
-      : "";
-  };
-  syncPicker();
-  expiryField.addEventListener("input", syncPicker);
+  syncVendorExpiryPicker();
+  vendorExpiryField.addEventListener("input", syncVendorExpiryPicker);
   vendorExpiryPicker.addEventListener("change", () => {
-    expiryField.value = vendorExpiryPicker.value.split("-").reverse().join("/");
+    vendorExpiryField.value = vendorExpiryPicker.value.split("-").reverse().join("/");
   });
   vendorExpiryPicker.addEventListener("click", () => vendorExpiryPicker.showPicker?.());
   vendorExpiryPicker.addEventListener("keydown", (event) => {
@@ -301,6 +304,124 @@ document.addEventListener("pointerdown", (event) => {
     }
   });
 });
+
+const analyzeLabelCheckbox = document.querySelector("[data-label-analysis-url]");
+if (analyzeLabelCheckbox) {
+  const form = analyzeLabelCheckbox.form;
+  const status = form.querySelector("[data-label-analysis-status]");
+  const photoInputs = [...form.querySelectorAll("input[data-max-photo-bytes]")];
+  const fields = ["product_name", "product_type", "quantity", "unit", "expiry_date_date"];
+  const edited = new Set(analyzeLabelCheckbox.hasAttribute("data-preserve-form-values")
+    ? fields.filter((name) => form.elements.namedItem(name).value)
+    : []);
+  const suggestions = new Map();
+  const unavailable = "Label analysis is unavailable. You can keep the photo and enter the details manually.";
+  let analysisRequest;
+
+  function rememberEdit(event) {
+    const name = event.target === vendorExpiryPicker ? "expiry_date_date" : event.target.name;
+    if (name === "quantity" || name === "unit") {
+      edited.add("quantity");
+      edited.add("unit");
+    } else if (fields.includes(name)) {
+      edited.add(name);
+    }
+  }
+
+  function setValue(name, value) {
+    const field = form.elements.namedItem(name);
+    field.value = value;
+    if (name === "expiry_date_date") {
+      syncVendorExpiryPicker();
+    } else if (name === "product_type") {
+      form.querySelector("[data-product-type-inference-status]").textContent = "";
+    }
+  }
+
+  async function analyzePhoto(input) {
+    analysisRequest?.abort();
+    status.textContent = "";
+    const photo = input?.files[0];
+    if (!analyzeLabelCheckbox.checked || !photo) {
+      return;
+    }
+    if (photo.size > Number(input.dataset.maxPhotoBytes)) {
+      status.textContent = input.dataset.photoSizeError;
+      return;
+    }
+    const url = analyzeLabelCheckbox.dataset.labelAnalysisUrl;
+    if (!url) {
+      status.textContent = unavailable;
+      return;
+    }
+
+    const controller = new AbortController();
+    analysisRequest = controller;
+    const body = new FormData();
+    body.append("photo", photo);
+    status.textContent = "Analyzing label…";
+    try {
+      const response = await fetch(url, { method: "POST", body, signal: controller.signal });
+      if (response.status !== 400 && !response.ok) {
+        throw new Error("Label analysis failed");
+      }
+      const label = await response.json();
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (response.status === 400) {
+        status.textContent = label.detail;
+        return;
+      }
+
+      const values = {
+        product_name: label.product_name?.trim() || null,
+        product_type: label.product_type,
+        quantity: label.quantity_grams,
+        unit: label.quantity_grams ? "g" : null,
+        expiry_date_date: label.expiry_date?.split("-").reverse().join("/"),
+      };
+      const readable = Object.entries(values).filter(([, value]) => value != null);
+      for (const [name, value] of readable) {
+        if (!edited.has(name)) {
+          const field = form.elements.namedItem(name);
+          suggestions.set(name, {
+            previous: suggestions.get(name)?.previous ?? field.value,
+            value: String(value),
+          });
+          setValue(name, value);
+        }
+      }
+      if (!readable.length) {
+        status.textContent = "No readable product label found. You can keep the photo and enter the details manually.";
+      } else if (readable.length < fields.length) {
+        status.textContent = "Some label details couldn’t be read. Check the suggestions and fill in the remaining fields.";
+      } else {
+        status.textContent = "Label read. Review the product details before saving.";
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        status.textContent = unavailable;
+      }
+    }
+  }
+
+  form.addEventListener("input", rememberEdit);
+  form.addEventListener("change", (event) => {
+    rememberEdit(event);
+    if (event.target === analyzeLabelCheckbox) {
+      analyzePhoto(photoInputs.find((input) => input.files.length));
+    } else if (photoInputs.includes(event.target)) {
+      for (const [name, { previous, value }] of suggestions) {
+        if (!edited.has(name) && form.elements.namedItem(name).value === value) {
+          setValue(name, previous);
+        }
+      }
+      suggestions.clear();
+      analyzePhoto(event.target);
+    }
+  });
+}
 
 const SWIPE_REVEAL_WIDTH = 108;
 const SWIPE_OPEN_THRESHOLD = 54;
