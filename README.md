@@ -59,6 +59,11 @@ sudo install -d -o 1000 -g 1000 -m 0750 ./data/product-photos
 Uploaded photos stay in `data/product-photos` on the Pi and survive API container replacement.
 Back up this directory alongside the PostgreSQL database and restore them together.
 
+To enable French product label suggestions, set `GEMINI_API_KEY` in `.env-prod` on the Pi
+or in the API process environment for local development. When **Analyze label with Gemini**
+is checked, the API sends a metadata-free copy of the selected photo to Google Gemini.
+Manual entry and photo upload work without a key.
+
 Run database migrations for the configured environment:
 
 ```sh
@@ -78,7 +83,7 @@ startup through its production command.
 ./scripts/pi-deploy.sh
 ```
 
-When first deploying photo uploads, recreate Nginx to apply the updated upload limit:
+When first deploying photo uploads or label analysis, recreate Nginx to apply the upload limits:
 
 ```sh
 docker compose --env-file .env-prod -f docker-compose-prod.yml up -d --force-recreate nginx

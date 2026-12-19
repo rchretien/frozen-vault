@@ -31,6 +31,7 @@ dependencies = [
   "sqlalchemy>=2.0.44",
   "types-pytz>=2025.2.0.20250809",
   "uvicorn>=0.38.0",
+  "google-genai>=2.16.0,<3",
 ]
 
 [project.urls]  # https://packaging.python.org/en/latest/specifications/well-known-project-urls/#well-known-labels

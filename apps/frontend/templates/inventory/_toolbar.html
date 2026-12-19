@@ -1,3 +1,4 @@
+{% from 'inventory/_photo_inputs.html' import photo_inputs with context %}
 <section class="panel toolbar-panel">
   <form
     id="inventory-controls"
@@ -51,6 +52,15 @@
       </div>
       <div id="product-name-suggestions" class="product-name-suggestions" role="listbox" hidden></div>
     </label>
+
+    <details class="inventory-photo-search" data-photo-search data-label-analysis-url="{{ label_analysis_url }}">
+      <summary>Search by photo</summary>
+      <div class="field-group">
+        {{ photo_inputs('inventory-photo-hint') }}
+        <small id="inventory-photo-hint" class="field-hint">When analysis is available, the photo is sent to Google Gemini to read the label. FrozenVault doesn’t save search photos.</small>
+        <small class="field-hint" data-label-analysis-status role="status"></small>
+      </div>
+    </details>
 
     <nav id="inventory-scope" class="urgency-tabs" aria-label="Inventory scope">
       <a class="urgency-tab {% if filters.urgency == 'all' %}is-active{% endif %}" href="{{ filter_urls.all }}" {% if filters.urgency == 'all' %}aria-current="page"{% endif %}>All</a>

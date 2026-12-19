@@ -1,7 +1,7 @@
 """Tests for the server-rendered inventory UI."""
 
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import unescape
 from io import BytesIO
 from pathlib import Path
@@ -13,9 +13,11 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from pillow_heif import from_pillow
+from pydantic import SecretStr
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from frozen_vault_backend.api.product_label import ProductLabelExtraction
 from frozen_vault_backend.config import config
 from frozen_vault_backend.orm.database import SessionLocal
 from frozen_vault_backend.orm.enums.base_enums import (
@@ -25,6 +27,7 @@ from frozen_vault_backend.orm.enums.base_enums import (
 )
 from frozen_vault_backend.orm.models.db_models import Product
 from frozen_vault_backend.product_photos import PHOTO_SIZE
+from frozen_vault_backend.web.routes import inventory_web_routes
 
 
 def _html_form_payload(**overrides: Any) -> dict[str, str]:
@@ -837,6 +840,8 @@ def test_create_product_page_rerenders_errors(client: TestClient) -> None:
     assert "Create product" in response.text
     assert 'aria-invalid="true"' in response.text
     assert "field-error-quantity" in response.text
+    assert re.search(r'<input[^>]*name="analyze_label"[^>]*>', response.text)
+    assert not re.search(r'<input[^>]*name="analyze_label"[^>]*\bchecked\b', response.text)
 
 
 def test_flash_and_results_regions_are_announced(client: TestClient) -> None:
@@ -996,6 +1001,137 @@ def _photo_upload(image_format: str = "JPEG") -> tuple[str, bytes, str]:
 
         image.save(data, format="JPEG", exif=image.getexif())
         return "camera.jpg", data.getvalue(), "image/jpeg"
+
+
+def test_search_by_photo_can_delete_only_the_selected_freezer_match(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Search with a label name and retain the selected freezer after deleting a match."""
+    monkeypatch.setattr(config, "gemini_api_key", SecretStr("test-key"))
+    label = ProductLabelExtraction(product_name="Filet de dinde", quantity_grams=500)
+    monkeypatch.setattr(inventory_web_routes, "extract_product_label", lambda **_: label)
+    freezer = ProductLocationEnum.SMALL_FREEZER.value
+    selected_id = _create_product_through_api(client, "Filet de dinde", freezer)
+    other_id = _create_product_through_api(
+        client, "Filet de dinde", ProductLocationEnum.BIG_FREEZER.value
+    )
+    prefix = "/frozen-vault"
+    inventory = f"{prefix}/web/inventory"
+    preview = f"{inventory}/analyze-label"
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as web_client:
+        page = web_client.get(inventory, params={"product_location": freezer})
+        assert "Search by photo" in page.text
+        assert f'data-label-analysis-url="{preview}"' in page.text
+
+        analysis = web_client.post(preview, files={"photo": _photo_upload()})
+        assert analysis.status_code == httpx.codes.OK
+        filters = {"q": analysis.json()["product_name"], "product_location": freezer}
+        results = web_client.get(inventory, params=filters)
+        delete_url = f"{inventory}/{selected_id}/delete"
+        assert f'action="{inventory}/{other_id}/delete"' not in results.text
+        delete_form = re.search(
+            rf'<form action="{delete_url}"[^>]+>\s*<input[^>]+name="return_to" value="([^"]+)"',
+            results.text,
+        )
+        assert delete_form is not None
+        deleted = web_client.post(delete_url, data={"return_to": unescape(delete_form[1])})
+        assert deleted.status_code == httpx.codes.SEE_OTHER
+        redirect = urlparse(deleted.headers["location"])
+        assert redirect.path == inventory
+        redirect_params = parse_qs(redirect.query)
+        assert redirect_params["q"] == [filters["q"]]
+        assert redirect_params["product_location"] == [freezer]
+        remaining = web_client.get("/inventory/list").json()["products"]
+        assert [product["id"] for product in remaining] == [other_id]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        ProductLabelExtraction(
+            product_name="Steaks hachés pur bœuf",
+            product_type=ProductTypeEnum.BEEF,
+            quantity_grams=800,
+            expiry_date=date(2011, 4, 26),
+        ),
+        ProductLabelExtraction(product_name="Steaks hachés pur bœuf"),
+        ProductLabelExtraction(),
+    ],
+    ids=["complete-label", "partial-label", "no-label"],
+)
+def test_preview_product_label(
+    client: TestClient,
+    photo_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: ProductLabelExtraction,
+) -> None:
+    """Preview French label suggestions without creating a product or storing an image."""
+    monkeypatch.setattr(config, "gemini_api_key", SecretStr("test-key"))
+
+    def extract(
+        *, image_bytes: bytes, mime_type: str, api_key: str, model: str
+    ) -> ProductLabelExtraction:
+        assert mime_type == "image/jpeg"
+        assert model == "gemini-4-hydrogen"
+        with Image.open(BytesIO(image_bytes)) as image:
+            assert image.height > image.width
+            assert not image.getexif()
+        return label
+
+    monkeypatch.setattr(inventory_web_routes, "extract_product_label", extract)
+    prefix = "/frozen-vault"
+    url = f"{prefix}/web/inventory/analyze-label"
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as web_client:
+        page = web_client.get(f"{prefix}/web/inventory/new")
+        response = web_client.post(
+            url, files={"photo": _photo_upload()}, headers={"Origin": "http://testserver"}
+        )
+
+    assert response.status_code == httpx.codes.OK
+    assert response.json() == label.model_dump(mode="json")
+    assert f'data-label-analysis-url="{url}"' in page.text
+    assert re.search(r'<input[^>]*name="analyze_label"[^>]*\bchecked\b', page.text)
+    assert "test-key" not in page.text
+    assert client.get("/inventory/list").json()["total"] == 0
+    assert not photo_directory.exists()
+
+
+@pytest.mark.parametrize(
+    ("request_options", "status"),
+    [
+        ((None, "http://testserver", None), httpx.codes.SERVICE_UNAVAILABLE),
+        (("test-key", "http://other-site", None), httpx.codes.FORBIDDEN),
+        (("test-key", "http://testserver", b"not an image"), httpx.codes.BAD_REQUEST),
+        (("test-key", "http://testserver", None), httpx.codes.SERVICE_UNAVAILABLE),
+    ],
+    ids=["unconfigured", "cross-origin", "invalid-image", "provider-timeout"],
+)
+def test_preview_product_label_handles_errors(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    request_options: tuple[str | None, str, bytes | None],
+    status: int,
+) -> None:
+    """Only valid, configured same-origin requests reach the provider."""
+    key, origin, image = request_options
+    monkeypatch.setattr(config, "gemini_api_key", SecretStr(key) if key else None)
+    calls = []
+    provider_error = "internal provider error"
+
+    def timeout(**kwargs: str | bytes) -> ProductLabelExtraction:
+        calls.append(kwargs)
+        raise httpx.ReadTimeout(provider_error)
+
+    monkeypatch.setattr(inventory_web_routes, "extract_product_label", timeout)
+    response = client.post(
+        "/web/inventory/analyze-label",
+        headers={"Origin": origin},
+        files={"photo": _photo_upload() if image is None else ("image.jpg", image, "image/jpeg")},
+    )
+
+    assert response.status_code == status
+    assert bool(calls) is (key is not None and origin == "http://testserver" and image is None)
+    assert provider_error not in response.text
 
 
 @pytest.mark.parametrize(

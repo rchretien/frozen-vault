@@ -59,6 +59,24 @@ def _decode_photo(data: bytes) -> Image.Image:
         raise ProductPhotoError(message) from exc
 
 
+def _read_photo(upload: BinaryIO) -> Image.Image:
+    """Read a validated image and strip metadata before further use."""
+    data = upload.read(MAX_PHOTO_BYTES + 1)
+    if len(data) > MAX_PHOTO_BYTES:
+        raise ProductPhotoError(PHOTO_BYTES_ERROR)
+
+    image = _decode_photo(data)
+    image.info.clear()
+    return image
+
+
+def product_photo_jpeg(upload: BinaryIO) -> bytes:
+    """Return a normalized JPEG without storing it."""
+    with _read_photo(upload) as image, BytesIO() as data:
+        image.save(data, format="JPEG")
+        return data.getvalue()
+
+
 def save_product_photo(upload: BinaryIO) -> str:
     """Write a metadata-free JPEG atomically and return its generated filename."""
     directory = _photo_directory()
@@ -67,13 +85,8 @@ def save_product_photo(upload: BinaryIO) -> str:
         raise ProductPhotoError(message)
 
     try:
-        data = upload.read(MAX_PHOTO_BYTES + 1)
-        if len(data) > MAX_PHOTO_BYTES:
-            raise ProductPhotoError(PHOTO_BYTES_ERROR)
-
         filename = f"product-{uuid4().hex}.jpg"
-        with _decode_photo(data) as image:
-            image.info.clear()
+        with _read_photo(upload) as image:
             directory.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=directory) as temporary_dir:
                 staged_photo = Path(temporary_dir) / filename
