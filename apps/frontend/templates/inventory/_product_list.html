@@ -5,7 +5,9 @@
       <h3 class="section-title">{% if filters.urgency == 'soon' %}Expiring soon{% elif filters.urgency == 'expired' %}Expired items{% else %}Current inventory{% endif %}</h3>
     </div>
     <div class="list-summary">
-      {% if has_filters %}
+      {% if filters.q %}
+        <p class="muted-text">Closest matches first. Sort breaks ties.</p>
+      {% elif has_filters %}
         <p class="muted-text">Filtered view</p>
       {% elif filters.urgency == 'soon' %}
         <p class="muted-text">Items that need attention within the next 3 days</p>
@@ -17,25 +19,33 @@
     </div>
   </div>
 
-  {% if product_groups %}
+  {% if product_groups or (filters.q and products) %}
     <section class="inventory-mobile-cards" aria-label="Inventory cards">
-      {% for group in product_groups %}
-        <div class="inventory-mobile-group inventory-group-{{ group.key }}">
-          <div class="inventory-group-header">
-            <div>
-              <p class="eyebrow">{{ group.count }} item{% if group.count != 1 %}s{% endif %}</p>
-              <p class="inventory-group-title">{{ group.title }}</p>
-            </div>
-            <p class="inventory-group-copy">{{ group.description }}</p>
-          </div>
-
-          <div class="row-stack">
-            {% for product in group.products %}
-              {% include 'inventory/_product_card.html' %}
-            {% endfor %}
-          </div>
+      {% if filters.q %}
+        <div class="row-stack">
+          {% for product in products %}
+            {% include 'inventory/_product_card.html' %}
+          {% endfor %}
         </div>
-      {% endfor %}
+      {% else %}
+        {% for group in product_groups %}
+          <div class="inventory-mobile-group inventory-group-{{ group.key }}">
+            <div class="inventory-group-header">
+              <div>
+                <p class="eyebrow">{{ group.count }} item{% if group.count != 1 %}s{% endif %}</p>
+                <p class="inventory-group-title">{{ group.title }}</p>
+              </div>
+              <p class="inventory-group-copy">{{ group.description }}</p>
+            </div>
+
+            <div class="row-stack">
+              {% for product in group.products %}
+                {% include 'inventory/_product_card.html' %}
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      {% endif %}
     </section>
 
     {% if has_more and load_more_url %}

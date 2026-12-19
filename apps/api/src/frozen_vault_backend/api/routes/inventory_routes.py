@@ -81,6 +81,21 @@ async def get_product_names_starting_with(
     )
 
 
+@inventory_router.get(
+    "/search-names",
+    status_code=HTTP_200_OK,
+    responses={HTTP_200_OK: {"model": ProductNameList, "description": "Matching product names"}},
+)
+async def search_product_names(
+    session: SessionDependency,
+    product_name: Annotated[ProductName, Query(description="Words from the product name")],
+) -> ProductNameList:
+    """Find product names matching an approximate query."""
+    return ProductNameList.from_list(
+        product_names=product_crud.search_names(product_name=product_name.name, session=session)
+    )
+
+
 @inventory_router.patch(
     "/update",
     responses={

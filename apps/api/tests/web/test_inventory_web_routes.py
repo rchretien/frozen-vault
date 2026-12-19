@@ -375,7 +375,7 @@ def test_inventory_search_enables_product_name_autocomplete(client: TestClient) 
     assert response.status_code == httpx.codes.OK
     assert 'name="q"' in response.text
     assert "data-product-name-autocomplete" in response.text
-    assert 'data-autocomplete-url="/inventory/startswith"' in response.text
+    assert 'data-autocomplete-url="/inventory/search-names"' in response.text
     assert 'aria-autocomplete="list"' in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
     assert 'hx-trigger="keyup changed delay:300ms, search, change"' in response.text
@@ -510,16 +510,88 @@ def test_bottom_navigation_marks_current_page_for_assistive_tech(client: TestCli
     assert 'aria-current="page"' in response.text
 
 
-def test_inventory_list_fragment_filters_by_name_prefix(client: TestClient) -> None:
-    """The HTMX list fragment should respect the name prefix filter."""
-    _create_product_through_api(client, "Apple Juice")
-    _create_product_through_api(client, "Bananas")
+@pytest.mark.parametrize("path", ["/web/inventory", "/web/inventory/list"])
+def test_inventory_search_filters_approximate_names(client: TestClient, path: str) -> None:
+    """The page and the live list should both find remembered parts of a French name."""
+    _create_product_through_api(client, "Crème dessert brûlée")
+    _create_product_through_api(client, "Crème vanille")
 
-    response = client.get("/web/inventory/list", params={"q": "App"})
+    response = client.get(path, params={"q": "brulee creme"})
 
     assert response.status_code == httpx.codes.OK
-    assert "Apple Juice" in response.text
-    assert "Bananas" not in response.text
+    assert "Crème dessert brûlée" in response.text
+    assert "Crème vanille" not in response.text
+
+
+@pytest.mark.parametrize("path", ["/web/inventory", "/web/inventory/list"])
+def test_inventory_search_ranks_matches_across_expiry_groups(client: TestClient, path: str) -> None:
+    """Keep relevance ahead of recency and expiry grouping while searching."""
+    _create_product_through_api(client, "Filet de dinde")
+    weaker_id = _create_product_through_api(client, "Filet minute de dinde")
+    with SessionLocal.begin() as session:
+        weaker = session.get(Product, weaker_id)
+        assert weaker is not None
+        weaker.creation_date = datetime.now(tz=config.brussels_tz) - timedelta(days=365)
+
+    exact = "<h3>Filet de dinde</h3>"
+    weaker_match = "<h3>Filet minute de dinde</h3>"
+    search = client.get(path, params={"q": "filet de dinde"})
+    assert search.status_code == httpx.codes.OK
+    assert search.text.index(exact) < search.text.index(weaker_match)
+    assert "inventory-status-badge expired" in search.text
+
+    browsing = client.get(path, params={"q": ""})
+    assert browsing.status_code == httpx.codes.OK
+    assert browsing.text.index(weaker_match) < browsing.text.index(exact)
+
+
+def test_inventory_search_filters_before_pagination(client: TestClient) -> None:
+    """Keep the filtered count, sort order, and search parameters when loading more."""
+    location = ProductLocationEnum.BIG_FREEZER.value
+    _create_product_through_api(client, "Filet de dinde", location)
+    for index in reversed(range(11)):
+        _create_product_through_api(client, f"Filet minute {index:02} de dinde", location)
+    _create_product_through_api(client, "Filet minute AA de dinde")
+    _create_product_through_api(client, "Filet minute de poulet", location)
+
+    filters = {"q": "filet de dinde", "product_location": location, "sort": "name_desc"}
+    response = client.get("/web/inventory", params=filters)
+
+    assert response.status_code == httpx.codes.OK
+    assert "12 items" in response.text
+    assert "Filet minute AA de dinde" not in response.text
+    assert "Filet minute de poulet" not in response.text
+    assert "Filet minute 00 de dinde" not in response.text
+    first_page = [
+        "<h3>Filet de dinde</h3>",
+        *(f"<h3>Filet minute {index:02} de dinde</h3>" for index in range(10, 1, -1)),
+    ]
+    positions = [response.text.index(name) for name in first_page]
+    assert positions == sorted(positions)
+
+    more_link = re.search(
+        r'class="[^"]*load-more-button"\s+href="(/web/inventory\?[^"]+)', unescape(response.text)
+    )
+    assert more_link is not None
+    assert parse_qs(urlparse(more_link[1]).query) == {
+        "q": [filters["q"]],
+        "product_location": [location],
+        "sort": [filters["sort"]],
+        "urgency": ["all"],
+        "limit": ["20"],
+    }
+
+    expanded = client.get(more_link[1])
+    assert expanded.status_code == httpx.codes.OK
+    assert "12 items" in expanded.text
+    all_names = [
+        *first_page,
+        "<h3>Filet minute 01 de dinde</h3>",
+        "<h3>Filet minute 00 de dinde</h3>",
+    ]
+    positions = [expanded.text.index(name) for name in all_names]
+    assert positions == sorted(positions)
+    assert "Load more" not in expanded.text
 
 
 def test_inventory_list_fragment_renders_load_more_when_needed(client: TestClient) -> None:
@@ -612,7 +684,7 @@ def test_new_product_page_renders_form(client: TestClient) -> None:
     assert "data-product-name-autocomplete" in response.text
     assert "data-infer-product-type" in response.text
     assert "data-product-type-inference-status" in response.text
-    assert 'data-autocomplete-url="/inventory/startswith"' in response.text
+    assert 'data-autocomplete-url="/inventory/search-names"' in response.text
     assert 'aria-autocomplete="list"' in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
     assert f'name="expiry_date_date" type="text" id="vendor-expiry-date" value="{today}"' in (
