@@ -1,3 +1,4 @@
+{% from 'inventory/_photo_inputs.html' import photo_inputs with context %}
 <div class="panel form-panel">
   <div class="form-header">
     <div>
@@ -52,20 +53,7 @@
       {% if not is_edit %}
         <div class="field-group" role="group" aria-labelledby="product-photo-label">
           <span id="product-photo-label">Product photo (optional)</span>
-          <div class="photo-actions">
-            {% for field, label, icon in [('camera_photo', 'Take photo', 'camera'), ('product_photo', 'Choose photo', 'photo')] %}
-              <label class="secondary-button photo-action">
-                {% set icon_name = icon %}
-                {% set icon_class = 'app-icon app-icon-sm' %}
-                {% include 'partials/_heroicon.html' %}
-                <span>{{ label }}</span>
-                <input type="file" name="{{ field }}"
-                       {% if field == 'camera_photo' %}accept="image/*" capture="environment"{% else %}accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"{% endif %}
-                       data-max-photo-bytes="{{ max_photo_bytes }}" data-photo-size-error="{{ photo_size_error }}"
-                       aria-describedby="product-photo-hint{% if errors.product_photo %} product-photo-error{% endif %}"{% if errors.product_photo %} aria-invalid="true"{% endif %}>
-              </label>
-            {% endfor %}
-          </div>
+          {{ photo_inputs('product-photo-hint', include_names=true, error_id='product-photo-error' if errors.product_photo else '') }}
           <label class="photo-analysis-option">
             <input type="checkbox" name="analyze_label" value="true"
                    data-label-analysis-url="{{ label_analysis_url }}"

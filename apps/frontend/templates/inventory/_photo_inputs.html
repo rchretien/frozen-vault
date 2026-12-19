@@ -1,0 +1,16 @@
+{% macro photo_inputs(hint_id, include_names=false, error_id='') %}
+  <div class="photo-actions">
+    {% for field, label, icon in [('camera_photo', 'Take photo', 'camera'), ('product_photo', 'Choose photo', 'photo')] %}
+      <label class="secondary-button photo-action">
+        {% set icon_name = icon %}
+        {% set icon_class = 'app-icon app-icon-sm' %}
+        {% include 'partials/_heroicon.html' %}
+        <span>{{ label }}</span>
+        <input type="file"{% if include_names %} name="{{ field }}"{% endif %}
+               {% if field == 'camera_photo' %}accept="image/*" capture="environment"{% else %}accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"{% endif %}
+               data-max-photo-bytes="{{ max_photo_bytes }}" data-photo-size-error="{{ photo_size_error }}"
+               aria-describedby="{{ hint_id }}{% if error_id %} {{ error_id }}{% endif %}"{% if error_id %} aria-invalid="true"{% endif %}>
+      </label>
+    {% endfor %}
+  </div>
+{% endmacro %}

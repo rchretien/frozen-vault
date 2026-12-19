@@ -305,7 +305,51 @@ document.addEventListener("pointerdown", (event) => {
   });
 });
 
-const analyzeLabelCheckbox = document.querySelector("[data-label-analysis-url]");
+function formatLabelExpiry(label) {
+  return label.expiry_date?.split("-").reverse().join("/");
+}
+
+async function analyzeProductPhoto(input, { url, status, signal, unavailable }) {
+  status.textContent = "";
+  const photo = input?.files[0];
+  if (!photo) {
+    return null;
+  }
+  if (photo.size > Number(input.dataset.maxPhotoBytes)) {
+    status.textContent = input.dataset.photoSizeError;
+    return null;
+  }
+  if (!url) {
+    status.textContent = unavailable;
+    return null;
+  }
+
+  const body = new FormData();
+  body.append("photo", photo);
+  status.textContent = "Analyzing label…";
+  try {
+    const response = await fetch(url, { method: "POST", body, signal });
+    if (response.status !== 400 && !response.ok) {
+      throw new Error("Label analysis failed");
+    }
+    const label = await response.json();
+    if (signal.aborted) {
+      return null;
+    }
+    if (response.status === 400) {
+      status.textContent = label.detail;
+      return null;
+    }
+    return label;
+  } catch {
+    if (!signal.aborted) {
+      status.textContent = unavailable;
+    }
+    return null;
+  }
+}
+
+const analyzeLabelCheckbox = document.querySelector('input[name="analyze_label"]');
 if (analyzeLabelCheckbox) {
   const form = analyzeLabelCheckbox.form;
   const status = form.querySelector("[data-label-analysis-status]");
@@ -340,69 +384,47 @@ if (analyzeLabelCheckbox) {
 
   async function analyzePhoto(input) {
     analysisRequest?.abort();
-    status.textContent = "";
-    const photo = input?.files[0];
-    if (!analyzeLabelCheckbox.checked || !photo) {
-      return;
-    }
-    if (photo.size > Number(input.dataset.maxPhotoBytes)) {
-      status.textContent = input.dataset.photoSizeError;
-      return;
-    }
-    const url = analyzeLabelCheckbox.dataset.labelAnalysisUrl;
-    if (!url) {
-      status.textContent = unavailable;
+    if (!analyzeLabelCheckbox.checked) {
+      status.textContent = "";
       return;
     }
 
     const controller = new AbortController();
     analysisRequest = controller;
-    const body = new FormData();
-    body.append("photo", photo);
-    status.textContent = "Analyzing label…";
-    try {
-      const response = await fetch(url, { method: "POST", body, signal: controller.signal });
-      if (response.status !== 400 && !response.ok) {
-        throw new Error("Label analysis failed");
-      }
-      const label = await response.json();
-      if (controller.signal.aborted) {
-        return;
-      }
-      if (response.status === 400) {
-        status.textContent = label.detail;
-        return;
-      }
+    const label = await analyzeProductPhoto(input, {
+      url: analyzeLabelCheckbox.dataset.labelAnalysisUrl,
+      signal: controller.signal,
+      status,
+      unavailable,
+    });
+    if (!label || controller.signal.aborted) {
+      return;
+    }
 
-      const values = {
-        product_name: label.product_name?.trim() || null,
-        product_type: label.product_type,
-        quantity: label.quantity_grams,
-        unit: label.quantity_grams ? "g" : null,
-        expiry_date_date: label.expiry_date?.split("-").reverse().join("/"),
-      };
-      const readable = Object.entries(values).filter(([, value]) => value != null);
-      for (const [name, value] of readable) {
-        if (!edited.has(name)) {
-          const field = form.elements.namedItem(name);
-          suggestions.set(name, {
-            previous: suggestions.get(name)?.previous ?? field.value,
-            value: String(value),
-          });
-          setValue(name, value);
-        }
+    const values = {
+      product_name: label.product_name?.trim() || null,
+      product_type: label.product_type,
+      quantity: label.quantity_grams,
+      unit: label.quantity_grams ? "g" : null,
+      expiry_date_date: formatLabelExpiry(label),
+    };
+    const readable = Object.entries(values).filter(([, value]) => value != null);
+    for (const [name, value] of readable) {
+      if (!edited.has(name)) {
+        const field = form.elements.namedItem(name);
+        suggestions.set(name, {
+          previous: suggestions.get(name)?.previous ?? field.value,
+          value: String(value),
+        });
+        setValue(name, value);
       }
-      if (!readable.length) {
-        status.textContent = "No readable product label found. You can keep the photo and enter the details manually.";
-      } else if (readable.length < fields.length) {
-        status.textContent = "Some label details couldn’t be read. Check the suggestions and fill in the remaining fields.";
-      } else {
-        status.textContent = "Label read. Review the product details before saving.";
-      }
-    } catch {
-      if (!controller.signal.aborted) {
-        status.textContent = unavailable;
-      }
+    }
+    if (!readable.length) {
+      status.textContent = "No readable product label found. You can keep the photo and enter the details manually.";
+    } else if (readable.length < fields.length) {
+      status.textContent = "Some label details couldn’t be read. Check the suggestions and fill in the remaining fields.";
+    } else {
+      status.textContent = "Label read. Review the product details before saving.";
     }
   }
 
@@ -420,6 +442,60 @@ if (analyzeLabelCheckbox) {
       suggestions.clear();
       analyzePhoto(event.target);
     }
+  });
+}
+
+const photoSearch = document.querySelector("[data-photo-search]");
+if (photoSearch) {
+  const form = photoSearch.closest("form");
+  const query = form.elements.namedItem("q");
+  const status = photoSearch.querySelector("[data-label-analysis-status]");
+  let searchRequest;
+
+  function cancelPhotoSearch() {
+    searchRequest?.abort();
+    status.textContent = "";
+  }
+
+  query.addEventListener("input", cancelPhotoSearch);
+  query.addEventListener("change", cancelPhotoSearch);
+  photoSearch.addEventListener("change", async (event) => {
+    const input = event.target;
+    if (!input.matches("input[type=file]") || !input.files.length) {
+      return;
+    }
+    searchRequest?.abort();
+    const controller = new AbortController();
+    searchRequest = controller;
+    const analysis = analyzeProductPhoto(input, {
+      url: photoSearch.dataset.labelAnalysisUrl,
+      signal: controller.signal,
+      status,
+      unavailable: "Label analysis is unavailable. You can still search by name.",
+    });
+    input.value = "";
+    const label = await analysis;
+    if (!label || controller.signal.aborted) {
+      return;
+    }
+
+    const name = label.product_name?.trim();
+    const expiry = formatLabelExpiry(label);
+    const clues = [
+      label.quantity_grams ? `Label weight: ${label.quantity_grams} g.` : "",
+      expiry ? `Vendor expiry on label: ${expiry}.` : "",
+    ].filter(Boolean);
+    if (!name) {
+      status.textContent = ["No readable product name found. You can still search by name.", ...clues].join(" ");
+      return;
+    }
+
+    window.clearTimeout(autocompleteTimer);
+    autocompleteRequest?.abort();
+    closeProductNameSuggestions(query);
+    query.value = name;
+    status.textContent = [`Search from label: “${name}”.`, ...clues].join(" ");
+    form.requestSubmit();
   });
 }
 

@@ -178,6 +178,18 @@ def _parse_filter_date(value: str) -> date | None:
     return None
 
 
+def _photo_upload_context(request: Request) -> dict[str, str | int]:
+    """Provide shared upload limits and the configured label analysis URL."""
+    return {
+        "max_photo_bytes": MAX_PHOTO_BYTES,
+        "max_photo_mb": MAX_PHOTO_MB,
+        "photo_size_error": PHOTO_BYTES_ERROR,
+        "label_analysis_url": (
+            _url_path_for(request, "analyze_product_label") if config.gemini_api_key else ""
+        ),
+    }
+
+
 def _get_inventory_context(
     *,
     request: Request,
@@ -332,6 +344,7 @@ def _get_inventory_context(
 
     return {
         "request": request,
+        **_photo_upload_context(request),
         "active_nav": active_nav,
         "products": products,
         "product_groups": product_groups,
@@ -448,14 +461,9 @@ def _render_form_page(
             "flash": FORM_ERROR_FLASH if form_errors else None,
             "flash_level": "error",
             "photo_url": photo_url,
-            "max_photo_bytes": MAX_PHOTO_BYTES,
-            "max_photo_mb": MAX_PHOTO_MB,
-            "photo_size_error": PHOTO_BYTES_ERROR,
+            **_photo_upload_context(request),
             "reselect_photo": reselect_photo,
             "analyze_label": analyze_label,
-            "label_analysis_url": (
-                _url_path_for(request, "analyze_product_label") if config.gemini_api_key else ""
-            ),
             "unit_options": [enum.value for enum in ProductUnitEnum],
             "product_type_options": [enum.value for enum in ProductTypeEnum],
             "product_location_options": [enum.value for enum in ProductLocationEnum],

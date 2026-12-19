@@ -1003,6 +1003,48 @@ def _photo_upload(image_format: str = "JPEG") -> tuple[str, bytes, str]:
         return "camera.jpg", data.getvalue(), "image/jpeg"
 
 
+def test_search_by_photo_can_delete_only_the_selected_freezer_match(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Search with a label name and retain the selected freezer after deleting a match."""
+    monkeypatch.setattr(config, "gemini_api_key", SecretStr("test-key"))
+    label = ProductLabelExtraction(product_name="Filet de dinde", quantity_grams=500)
+    monkeypatch.setattr(inventory_web_routes, "extract_product_label", lambda **_: label)
+    freezer = ProductLocationEnum.SMALL_FREEZER.value
+    selected_id = _create_product_through_api(client, "Filet de dinde", freezer)
+    other_id = _create_product_through_api(
+        client, "Filet de dinde", ProductLocationEnum.BIG_FREEZER.value
+    )
+    prefix = "/frozen-vault"
+    inventory = f"{prefix}/web/inventory"
+    preview = f"{inventory}/analyze-label"
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as web_client:
+        page = web_client.get(inventory, params={"product_location": freezer})
+        assert "Search by photo" in page.text
+        assert f'data-label-analysis-url="{preview}"' in page.text
+
+        analysis = web_client.post(preview, files={"photo": _photo_upload()})
+        assert analysis.status_code == httpx.codes.OK
+        filters = {"q": analysis.json()["product_name"], "product_location": freezer}
+        results = web_client.get(inventory, params=filters)
+        delete_url = f"{inventory}/{selected_id}/delete"
+        assert f'action="{inventory}/{other_id}/delete"' not in results.text
+        delete_form = re.search(
+            rf'<form action="{delete_url}"[^>]+>\s*<input[^>]+name="return_to" value="([^"]+)"',
+            results.text,
+        )
+        assert delete_form is not None
+        deleted = web_client.post(delete_url, data={"return_to": unescape(delete_form[1])})
+        assert deleted.status_code == httpx.codes.SEE_OTHER
+        redirect = urlparse(deleted.headers["location"])
+        assert redirect.path == inventory
+        redirect_params = parse_qs(redirect.query)
+        assert redirect_params["q"] == [filters["q"]]
+        assert redirect_params["product_location"] == [freezer]
+        remaining = web_client.get("/inventory/list").json()["products"]
+        assert [product["id"] for product in remaining] == [other_id]
+
+
 @pytest.mark.parametrize(
     "label",
     [
