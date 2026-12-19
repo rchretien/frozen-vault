@@ -429,17 +429,8 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
 
         if name_query or urgency in {"soon", "expired"} or order_by == OrderByEnum.EXPIRY_DATE:
             if order_by != OrderByEnum.EXPIRY_DATE:
-                data_statement = data_statement.order_by(order_by_expression)
+                data_statement = data_statement.order_by(order_by_expression, self.model.id)
             products = list(session.scalars(data_statement.options(*self.recursive_options)))
-
-            if name_query:
-                query = name_words(name_query)
-                # shortcut: score filtered inventory in memory, index names if searches slow down.
-                products = [
-                    product
-                    for product in products
-                    if name_match_rank(query, product.name) is not None
-                ]
 
             if urgency in {"soon", "expired"}:
                 current_time = datetime.now(tz=config.brussels_tz)
@@ -459,6 +450,18 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
                 products.sort(
                     key=lambda product: (quality_date(product), product.id), reverse=not ascending
                 )
+
+            if name_query:
+                query = name_words(name_query)
+                # shortcut: score filtered inventory in memory, index names if searches slow down.
+                matches = [
+                    (rank, product)
+                    for product in products
+                    if (rank := name_match_rank(query, product.name)) is not None
+                ]
+                # Stable sorting preserves the selected order among equally relevant matches.
+                matches.sort(key=lambda match: match[0])
+                products = [product for _, product in matches]
 
             return PaginatedResponse(
                 data=products[offset : offset + limit],
