@@ -2040,13 +2040,18 @@ dd {
 .card-actions {
   padding-top: 0.25rem;
   border-top: 1px solid var(--border);
+  justify-content: flex-end;
 }
 
 .utility-actions {
   align-items: center;
 }
 
-.desktop-card-actions {
+.is-swipe-open .card-actions {
+  visibility: hidden;
+}
+
+.card-actions > a {
   display: none;
 }
 
@@ -2061,6 +2066,22 @@ dd {
   gap: 0.9rem;
   padding: 0.9rem 1rem;
   animation: flash-in var(--motion-medium) var(--ease-out) both;
+}
+
+.mutation-status:not(:empty) {
+  position: fixed;
+  z-index: 60;
+  inset: auto 1rem calc(5.5rem + env(safe-area-inset-bottom)) auto;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+button[aria-disabled="true"] {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .flash + .app-main {
@@ -2659,15 +2680,18 @@ textarea:focus-visible,
     align-items: start;
   }
 
-  .desktop-card-actions {
-    display: flex;
+  .card-actions {
+    justify-content: space-between;
+  }
+
+  .card-actions > a {
+    display: inline-flex;
   }
 }
 
 @media (max-width: 720px) {
   .app-header,
   .top-metrics,
-  .card-actions,
   .sticky-actions,
   .form-header,
   .list-header,

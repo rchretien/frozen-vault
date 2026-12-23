@@ -728,6 +728,44 @@ def test_create_product_page_creates_product_and_shows_flash(client: TestClient)
     assert "Open inventory" in response.text
 
 
+@pytest.mark.parametrize(
+    ("operation", "message"),
+    [
+        ("create", "Product created successfully"),
+        ("update", "Product updated successfully"),
+        ("delete", "Product deleted successfully"),
+    ],
+)
+def test_mutation_can_confirm_before_loading_return_page(
+    client: TestClient, operation: str, message: str
+) -> None:
+    """Reply with a confirmation after the write, before the next page is requested."""
+    action = "/web/inventory"
+    if operation != "create":
+        product_id = _create_product_through_api(client, "Old name")
+        action += f"/{product_id}"
+    if operation == "delete":
+        action += "/delete"
+    return_to = "/frozen-vault/web/inventory?q=Ricotta"
+    payload = _html_form_payload(
+        product_name="Ricotta", return_to=return_to, show_confirmation="true"
+    )
+
+    with TestClient(
+        client.app, root_path="/frozen-vault", follow_redirects=False
+    ) as prefixed_client:
+        response = prefixed_client.post(action, data=payload)
+
+    assert response.status_code == httpx.codes.OK
+    assert response.headers["cache-control"] == "no-store"
+    assert f'<p role="status">{message}</p>' in response.text
+    assert f"{return_to}&amp;flash=" in response.text
+    products = client.get("/inventory/list").json()["products"]
+    assert [product["product_name"] for product in products] == (
+        [] if operation == "delete" else ["Ricotta"]
+    )
+
+
 def test_create_product_page_preserves_prefixed_home_flash(client: TestClient) -> None:
     """Creation should return to the app root when deployed below a URL prefix."""
     with TestClient(
@@ -735,6 +773,9 @@ def test_create_product_page_preserves_prefixed_home_flash(client: TestClient) -
     ) as prefixed_client:
         form_response = prefixed_client.get("/web/inventory/new")
         assert 'name="return_to" value="/frozen-vault/"' in form_response.text
+        icon_path = "/frozen-vault/static/imgs/favicon.png"
+        assert f'rel="icon" type="image/png" href="{icon_path}"' in form_response.text
+        assert prefixed_client.get(icon_path).headers["content-type"] == "image/png"
 
         response = prefixed_client.post(
             "/web/inventory", data=_html_form_payload(product_name="Chili con carne")
@@ -850,7 +891,7 @@ def test_flash_and_results_regions_are_announced(client: TestClient) -> None:
     list_response = client.get("/web/inventory/list")
 
     assert create_response.status_code == httpx.codes.OK
-    assert 'role="status"' in create_response.text
+    assert 'class="flash flash-success" role="status"' in create_response.text
     assert list_response.status_code == httpx.codes.OK
     assert 'id="inventory-results"' in list_response.text
     assert 'aria-live="polite"' in list_response.text

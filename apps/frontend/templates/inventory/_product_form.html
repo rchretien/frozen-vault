@@ -18,7 +18,7 @@
     <img class="product-photo" src="{{ photo_url }}" alt="Product photo">
   {% endif %}
 
-  <form class="product-form" action="{{ action_url }}" method="post"{% if not is_edit %} enctype="multipart/form-data"{% endif %} novalidate>
+  <form class="product-form" action="{{ action_url }}" method="post" data-pending-message="{{ 'Saving changes…' if is_edit else 'Creating product…' }}"{% if not is_edit %} enctype="multipart/form-data"{% endif %} novalidate>
     <input type="hidden" name="return_to" value="{{ return_to }}">
     {% if errors.__all__ %}
       <div class="flash flash-error" role="alert" aria-live="polite">

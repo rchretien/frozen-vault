@@ -135,7 +135,12 @@ def _current_path_with_query(request: Request) -> str:
 
 def _safe_return_to(return_to: str | None, *, fallback: str = "/") -> str:
     """Keep return navigation inside the app to avoid open redirects."""
-    if return_to and return_to.startswith("/") and not return_to.startswith("//"):
+    if (
+        return_to
+        and return_to.startswith("/")
+        and not return_to.startswith("//")
+        and not re.search(r"[\x00-\x1f\\]", return_to)
+    ):
         return return_to
     return fallback
 
@@ -158,15 +163,20 @@ def _url_path_with_query(
     return _with_query_params(_url_path_for(request, route_name, **path_params), **query_params)
 
 
-def _redirect_with_flash(
-    *, return_to: str | None, message: str, level: str = "success"
-) -> RedirectResponse:
-    """Redirect to a safe relative URL with flash feedback attached."""
-    safe_return_to = _safe_return_to(return_to)
-    return RedirectResponse(
-        url=_with_query_params(safe_return_to, flash=message, flash_level=level),
-        status_code=HTTP_303_SEE_OTHER,
-    )
+def _mutation_response(
+    *, request: Request, return_to: str | None, message: str, show_confirmation: bool
+) -> Response:
+    """Confirm a completed write and return to the requested view."""
+    safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "home_page"))
+    destination = _with_query_params(safe_return_to, flash=message, flash_level="success")
+    if show_confirmation:
+        return templates.TemplateResponse(
+            request=request,
+            name="inventory/mutation_confirmation.html",
+            context={"message": message, "destination": destination},
+            headers={"Cache-Control": "no-store"},
+        )
+    return RedirectResponse(url=destination, status_code=HTTP_303_SEE_OTHER)
 
 
 def _parse_filter_date(value: str) -> date | None:
@@ -832,6 +842,7 @@ def create_product_page(
     camera_photo: Annotated[UploadFile | None, File()] = None,
     *,
     analyze_label: Annotated[bool, Form()] = False,
+    show_confirmation: Annotated[bool, Form()] = False,
 ) -> Response:
     """Create a product from the mobile form and redirect back home."""
     safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "home_page"))
@@ -884,8 +895,11 @@ def create_product_page(
             except ProductPhotoError as exc:
                 errors["product_photo"] = str(exc)
             else:
-                return _redirect_with_flash(
-                    return_to=safe_return_to, message="Product created successfully"
+                return _mutation_response(
+                    request=request,
+                    return_to=safe_return_to,
+                    message="Product created successfully",
+                    show_confirmation=show_confirmation,
                 )
 
     return _render_form_page(
@@ -965,6 +979,8 @@ async def update_product_page(
     product_location: str = Form(default=""),
     product_type: str = Form(default=""),
     return_to: str = Form(default="/web/inventory"),
+    *,
+    show_confirmation: Annotated[bool, Form()] = False,
 ) -> Response:
     """Update a product from the mobile form and redirect back home."""
     product = product_crud.get(session=session, row_id=product_id)
@@ -1033,12 +1049,22 @@ async def update_product_page(
             product=product,
         )
 
-    return _redirect_with_flash(return_to=return_to, message="Product updated successfully")
+    return _mutation_response(
+        request=request,
+        return_to=return_to,
+        message="Product updated successfully",
+        show_confirmation=show_confirmation,
+    )
 
 
 @inventory_web_router.post("/web/inventory/{product_id}/delete", response_class=Response)
 async def delete_product_page(
-    product_id: int, session: SessionDependency, return_to: str = Form(default="/")
+    request: Request,
+    product_id: int,
+    session: SessionDependency,
+    return_to: str = Form(default="/"),
+    *,
+    show_confirmation: Annotated[bool, Form()] = False,
 ) -> Response:
     """Delete a product from the web UI and redirect back home."""
     product = product_crud.get(session=session, row_id=product_id)
@@ -1048,4 +1074,9 @@ async def delete_product_page(
         )
 
     product_crud.remove(session=session, row_id=product.id)
-    return _redirect_with_flash(return_to=return_to, message="Product deleted successfully")
+    return _mutation_response(
+        request=request,
+        return_to=return_to,
+        message="Product deleted successfully",
+        show_confirmation=show_confirmation,
+    )

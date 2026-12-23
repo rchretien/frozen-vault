@@ -1,6 +1,15 @@
+const mutationStatus = document.querySelector("[data-mutation-status]");
+let pendingMutation = null;
+
 document.addEventListener("submit", (event) => {
   const form = event.target;
-  if (!(form instanceof HTMLFormElement)) {
+  if (!(form instanceof HTMLFormElement) || event.defaultPrevented) {
+    return;
+  }
+
+  const pendingMessage = form.dataset.pendingMessage;
+  if (pendingMessage && pendingMutation) {
+    event.preventDefault();
     return;
   }
 
@@ -20,6 +29,45 @@ document.addEventListener("submit", (event) => {
   const message = form.dataset.confirm;
   if (message && !window.confirm(message)) {
     event.preventDefault();
+    return;
+  }
+
+  if (pendingMessage) {
+    const submitter = event.submitter;
+    pendingMutation = { form, submitter };
+    form.setAttribute("aria-busy", "true");
+    // Keep the named "Create anyway" submitter in the native form payload.
+    submitter?.setAttribute("aria-disabled", "true");
+    mutationStatus.textContent = pendingMessage;
+  }
+});
+
+document.addEventListener("formdata", ({ target, formData }) => {
+  if (target === pendingMutation?.form) {
+    formData.set("show_confirmation", "true");
+  }
+}, true);
+
+const pageUrl = new URL(window.location.href);
+const hasFlash = pageUrl.searchParams.has("flash");
+if (hasFlash) {
+  pageUrl.searchParams.delete("flash");
+  pageUrl.searchParams.delete("flash_level");
+  window.history.replaceState(window.history.state, "", pageUrl);
+}
+
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) {
+    return;
+  }
+  if (pendingMutation) {
+    pendingMutation.form.removeAttribute("aria-busy");
+    pendingMutation.submitter?.removeAttribute("aria-disabled");
+    pendingMutation = null;
+    mutationStatus.textContent = "";
+  }
+  if (hasFlash) {
+    document.querySelector(".app-shell > .flash")?.remove();
   }
 });
 
@@ -147,6 +195,8 @@ function getProductNameSuggestions(input) {
 }
 
 function closeProductNameSuggestions(input) {
+  window.clearTimeout(autocompleteTimer);
+  autocompleteRequest?.abort();
   const suggestions = getProductNameSuggestions(input);
   if (suggestions) {
     suggestions.hidden = true;
@@ -156,13 +206,24 @@ function closeProductNameSuggestions(input) {
   input.removeAttribute("aria-activedescendant");
 }
 
-function selectProductName(input, option) {
+function selectProductName(input, option, dismissKeyboard = false) {
   input.value = option.dataset.productName;
   closeProductNameSuggestions(input);
   if (input.matches("[data-infer-product-type]")) {
     inferProductType(input);
   }
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+
+  let changedOnBlur = false;
+  if (dismissKeyboard) {
+    // A real edit can already fire change on blur; don't apply the search twice.
+    const markChanged = () => { changedOnBlur = true; };
+    input.addEventListener("change", markChanged, { once: true });
+    input.blur();
+    input.removeEventListener("change", markChanged);
+  }
+  if (!changedOnBlur) {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
 }
 
 function renderProductNameSuggestions(input, names) {
@@ -196,8 +257,6 @@ document.addEventListener("input", (event) => {
     inferProductType(input);
   }
 
-  window.clearTimeout(autocompleteTimer);
-  autocompleteRequest?.abort();
   closeProductNameSuggestions(input);
 
   const query = input.value.trim();
@@ -218,13 +277,13 @@ document.addEventListener("input", (event) => {
       }
 
       const body = await response.json();
-      if (input.value.trim() !== query) {
+      if (controller.signal.aborted || input.value.trim() !== query) {
         return;
       }
 
       renderProductNameSuggestions(input, body.names);
     } catch (error) {
-      if (error.name !== "AbortError") {
+      if (!controller.signal.aborted && error.name !== "AbortError") {
         closeProductNameSuggestions(input);
       }
     } finally {
@@ -277,32 +336,55 @@ document.addEventListener("keydown", (event) => {
   const nextIndex =
     event.key === "ArrowDown"
       ? (activeIndex + 1) % options.length
-      : (activeIndex - 1 + options.length) % options.length;
+      : (Math.max(activeIndex, 0) - 1 + options.length) % options.length;
   options.forEach((option, index) => {
     option.setAttribute("aria-selected", String(index === nextIndex));
     option.classList.toggle("is-active", index === nextIndex);
   });
-  input.setAttribute("aria-activedescendant", options[nextIndex].id);
+  const activeOption = options[nextIndex];
+  input.setAttribute("aria-activedescendant", activeOption.id);
+  activeOption.scrollIntoView({ block: "nearest" });
 });
 
+let touchedProductNameOption = null;
 document.addEventListener("pointerdown", (event) => {
   const option = event.target.closest("[data-product-name]");
-  if (option) {
-    event.preventDefault();
-    const input = option
-      .closest("[data-product-name-field]")
-      ?.querySelector("[data-product-name-autocomplete]");
-    if (input) {
-      selectProductName(input, option);
-    }
-    return;
-  }
-
+  touchedProductNameOption = event.pointerType === "touch" ? option : null;
   document.querySelectorAll("[data-product-name-autocomplete]").forEach((input) => {
     if (!input.closest("[data-product-name-field]")?.contains(event.target)) {
       closeProductNameSuggestions(input);
     }
   });
+});
+
+document.addEventListener("pointercancel", () => {
+  touchedProductNameOption = null;
+});
+
+document.addEventListener("mousedown", (event) => {
+  if (event.target.closest("[data-product-name]")) {
+    // Keep the input focused until the click; touch scrolling is already resolved by now.
+    event.preventDefault();
+  }
+});
+
+document.addEventListener("click", (event) => {
+  const option = event.target.closest("[data-product-name]");
+  const input = option?.closest("[data-product-name-field]")
+    ?.querySelector("[data-product-name-autocomplete]");
+  if (input) {
+    event.preventDefault();
+    const isTouch = event.pointerType === "touch" ||
+      (event.detail > 0 && option === touchedProductNameOption);
+    touchedProductNameOption = null;
+    selectProductName(input, option, isTouch);
+  }
+});
+
+document.addEventListener("focusout", (event) => {
+  if (event.target.matches("[data-product-name-autocomplete]")) {
+    closeProductNameSuggestions(event.target);
+  }
 });
 
 function formatLabelExpiry(label) {
@@ -490,8 +572,6 @@ if (photoSearch) {
       return;
     }
 
-    window.clearTimeout(autocompleteTimer);
-    autocompleteRequest?.abort();
     closeProductNameSuggestions(query);
     query.value = name;
     status.textContent = [`Search from label: “${name}”.`, ...clues].join(" ");
@@ -504,6 +584,7 @@ const SWIPE_OPEN_THRESHOLD = 54;
 const SWIPE_INTENT_THRESHOLD = 10;
 
 let activeSwipe = null;
+let swipedCard = null;
 
 function getSwipeSurface(card) {
   return card.querySelector("[data-swipe-surface]");
@@ -559,6 +640,8 @@ function shouldIgnoreSwipeStart(target) {
 }
 
 document.addEventListener("pointerdown", (event) => {
+  // A new press is a separate action, even if the swipe didn't generate a click.
+  swipedCard = null;
   if (event.button !== 0) {
     return;
   }
@@ -635,8 +718,8 @@ function finishSwipe(event) {
     return;
   }
 
-  if (swipe.didSwipe) {
-    swipe.card.dataset.suppressNextClick = "true";
+  if (swipe.didSwipe && event.type === "pointerup") {
+    swipedCard = swipe.card;
   }
 
   if (swipe.currentOffset >= SWIPE_OPEN_THRESHOLD) {
@@ -653,10 +736,10 @@ document.addEventListener(
   "click",
   (event) => {
     const card = event.target.closest("[data-swipe-card]");
-    if (card?.dataset.suppressNextClick === "true") {
+    if (event.detail > 0 && card && card === swipedCard) {
       event.preventDefault();
       event.stopPropagation();
-      delete card.dataset.suppressNextClick;
+      swipedCard = null;
       return;
     }
 

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ message }} · FrozenVault</title>
+    <link rel="icon" type="image/png" href="{{ url_path_for(request, 'static', path='imgs/favicon.png') }}">
+    <style>
+      :root { color-scheme: dark; font: 1rem/1.5 system-ui, sans-serif; }
+      body { margin: 2rem 1rem; background: #0b1014; color: #f3f8fb; }
+      main { max-width: 32rem; margin: auto; }
+      a { color: #8adfff; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p role="status">{{ message }}</p>
+      <a id="continue-to-view" href="{{ destination }}">Continue</a>
+    </main>
+    <script>
+      const continueLink = document.getElementById("continue-to-view");
+      const continueToView = () => window.location.replace(continueLink.href);
+      if (document.hidden) {
+        continueToView();
+      } else {
+        // Paint the confirmation before loading the destination.
+        requestAnimationFrame(() => requestAnimationFrame(continueToView));
+      }
+    </script>
+  </body>
+</html>
