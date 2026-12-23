@@ -7,7 +7,11 @@ from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
 from frozen_vault_backend.config import ROOT_DIR, config
-from frozen_vault_backend.orm.constants import PRODUCT_TYPE_CATEGORY
+from frozen_vault_backend.orm.constants import (
+    MAX_QUICK_QUANTITY,
+    PRODUCT_TYPE_CATEGORY,
+    QUICK_QUANTITY_UNITS,
+)
 from frozen_vault_backend.orm.enums.base_enums import ProductTypeEnum
 
 FRONTEND_DIR = ROOT_DIR.parent / "frontend"
@@ -148,6 +152,8 @@ templates.env.globals.update(
     product_type_option_label=product_type_option_label,
     product_location_label=product_location_label,
     product_unit_label=product_unit_label,
+    quick_quantity_units=QUICK_QUANTITY_UNITS,
+    max_quick_quantity=MAX_QUICK_QUANTITY,
     format_weight=format_weight,
     url_path_for=url_path_for,
     static_asset_version=static_asset_version,

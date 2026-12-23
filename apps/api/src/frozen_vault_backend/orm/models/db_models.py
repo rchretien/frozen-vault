@@ -1,6 +1,7 @@
 """SQLAlchemy ORM model definitions for the FrozenVault backend."""
 
 from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String
 from sqlalchemy import Enum as SQLAlchemyEnum
@@ -94,6 +95,20 @@ class Product(BaseWithID):
     product_location: Mapped[ProductLocation] = relationship(
         ProductLocation, back_populates="products"
     )
+    submission: Mapped["ProductSubmission | None"] = relationship(back_populates="product")
+
+
+class ProductSubmission(Base):
+    """Record a completed web Add even if its product is later deleted."""
+
+    __tablename__ = "product_submission"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("product.id", ondelete="SET NULL"), unique=True
+    )
+    product: Mapped[Product | None] = relationship(back_populates="submission")
 
 
 def init_product_type_table(session: Session) -> None:

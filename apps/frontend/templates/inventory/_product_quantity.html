@@ -1,0 +1,21 @@
+<div id="product-quantity-{{ product.id if product else product_id }}" class="product-quantity" data-product-quantity tabindex="-1">
+  <div data-quantity-content>
+    {% if not product %}
+      <a class="utility-link" href="{{ current_url }}">Refresh inventory</a>
+    {% elif product.unit in quick_quantity_units %}
+      {% set unit = product_unit_label(product.unit, 1) %}
+      <form method="post" action="{{ url_path_for(request, 'adjust_product_quantity', product_id=product.id) }}" data-quantity-form>
+        <input type="hidden" name="return_to" value="{{ current_url }}">
+        <fieldset class="quantity-stepper" aria-label="Quantity of {{ product.product_name }}">
+          <button type="submit" class="secondary-button" name="delta" value="-1" {% if product.quantity == 1 %}disabled{% endif %} aria-label="Remove one {{ unit }} from {{ product.product_name }}">−</button>
+          <span data-quantity-value>{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</span>
+          <button type="submit" class="secondary-button" name="delta" value="1" {% if product.quantity >= max_quick_quantity %}disabled{% endif %} aria-label="Add one {{ unit }} to {{ product.product_name }}">+</button>
+        </fieldset>
+      </form>
+    {% else %}
+      <span data-quantity-value>{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</span>
+    {% endif %}
+  </div>
+  <p class="field-hint" data-quantity-status role="status">{% if not product %}This product is no longer available.{% else %}{{ quantity_message | default('') }}{% endif %}</p>
+  <button type="button" class="secondary-button" data-quantity-refresh hidden>Refresh quantity</button>
+</div>

@@ -1,6 +1,10 @@
 """Shared ORM constants."""
 
-from frozen_vault_backend.orm.enums.base_enums import ProductTypeEnum
+from frozen_vault_backend.orm.enums.base_enums import ProductTypeEnum, ProductUnitEnum
+
+QUICK_QUANTITY_UNITS = (ProductUnitEnum.PIECES, ProductUnitEnum.BOXES)
+# PostgreSQL stores the quantity in a signed 32-bit integer column.
+MAX_QUICK_QUANTITY = 2_147_483_647
 
 PRODUCT_TYPE_CATEGORY: dict[ProductTypeEnum, ProductTypeEnum] = {
     ProductTypeEnum.CHICKEN: ProductTypeEnum.POULTRY,

@@ -2,6 +2,7 @@
 
 import logging
 import os
+from asyncio import Lock
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -42,6 +43,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     logger.info("Initialising DB...")
 
     if config.db_type == "in_memory":
+        app.state.in_memory_session_lock = Lock()
         initialise_db()
     elif config.db_type == "postgres":
         logger.info("Using persistent postgres database.")

@@ -590,6 +590,15 @@ dd {
   scroll-margin-bottom: 6rem;
 }
 
+#inventory-details {
+  scroll-margin-top: 8rem;
+}
+
+.analytics-bar-heading strong,
+.analytics-breakdown-item strong {
+  overflow-wrap: anywhere;
+}
+
 .stock-overview .analytics-chart-header {
   flex-wrap: wrap;
   gap: 0.5rem 1rem;
@@ -1362,6 +1371,13 @@ dd {
   accent-color: var(--primary);
 }
 
+.photo-selection:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
 .photo-filename {
   color: var(--primary-strong);
   overflow-wrap: anywhere;
@@ -1853,6 +1869,44 @@ dd {
   outline-offset: 0.35rem;
 }
 
+.product-quantity {
+  position: relative;
+  z-index: 1;
+}
+
+.quantity-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.quantity-stepper button {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  font-size: 1.15rem;
+}
+
+.quantity-stepper button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.product-quantity [data-quantity-status] {
+  margin: 0;
+}
+
+.product-quantity [data-quantity-status]:not(:empty) {
+  margin-block-start: 0.25rem;
+}
+
+.product-quantity [data-quantity-refresh][hidden] {
+  display: none;
+}
+
 .product-card::after {
   content: "";
   position: absolute;
@@ -2040,13 +2094,18 @@ dd {
 .card-actions {
   padding-top: 0.25rem;
   border-top: 1px solid var(--border);
+  justify-content: flex-end;
 }
 
 .utility-actions {
   align-items: center;
 }
 
-.desktop-card-actions {
+.is-swipe-open .card-actions {
+  visibility: hidden;
+}
+
+.card-actions > a {
   display: none;
 }
 
@@ -2061,6 +2120,45 @@ dd {
   gap: 0.9rem;
   padding: 0.9rem 1rem;
   animation: flash-in var(--motion-medium) var(--ease-out) both;
+}
+
+.mutation-status:not([hidden]),
+.inventory-history-status:not([hidden]) {
+  position: fixed;
+  z-index: 60;
+  inset: auto 1rem calc(5.5rem + env(safe-area-inset-bottom)) auto;
+  padding: 0.6rem 0.9rem;
+  max-inline-size: calc(100% - 2rem);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.mutation-status a {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--primary-strong);
+  text-decoration: underline;
+}
+
+.mutation-status button,
+.inventory-history-status button {
+  margin-top: 0.5rem;
+}
+
+.mutation-status button[hidden],
+.inventory-history-status button[hidden] {
+  display: none;
+}
+
+.inventory-history-status p {
+  margin: 0;
+}
+
+button[aria-disabled="true"] {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .flash + .app-main {
@@ -2659,15 +2757,18 @@ textarea:focus-visible,
     align-items: start;
   }
 
-  .desktop-card-actions {
-    display: flex;
+  .card-actions {
+    justify-content: space-between;
+  }
+
+  .card-actions > a {
+    display: inline-flex;
   }
 }
 
 @media (max-width: 720px) {
   .app-header,
   .top-metrics,
-  .card-actions,
   .sticky-actions,
   .form-header,
   .list-header,

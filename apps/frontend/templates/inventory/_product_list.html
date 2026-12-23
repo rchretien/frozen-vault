@@ -2,7 +2,7 @@
   <div class="list-header">
     <div>
       <p class="eyebrow">{{ total }} item{% if total != 1 %}s{% endif %}</p>
-      <h3 class="section-title">{% if filters.urgency == 'soon' %}Expiring soon{% elif filters.urgency == 'expired' %}Expired items{% else %}Current inventory{% endif %}</h3>
+      <h3 class="section-title" tabindex="-1">{% if filters.urgency == 'soon' %}Expiring soon{% elif filters.urgency == 'expired' %}Expired items{% else %}Current inventory{% endif %}</h3>
     </div>
     <div class="list-summary">
       {% if filters.q %}
@@ -57,9 +57,12 @@
           hx-target="#inventory-results"
           hx-select="#inventory-results"
           hx-swap="outerHTML"
+          hx-sync="#inventory-controls:drop"
+          aria-describedby="load-more-error"
         >
           Load more
         </a>
+        <p id="load-more-error" class="field-error" role="alert"></p>
       </div>
     {% endif %}
   {% else %}

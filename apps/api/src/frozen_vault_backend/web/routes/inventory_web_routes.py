@@ -1,22 +1,29 @@
 """Server-rendered inventory routes for the mobile web UI."""
 
+import json
 import logging
 import re
 from contextlib import suppress
 from datetime import date, datetime
-from typing import Annotated, Any
-from urllib.parse import urlencode
+from hashlib import sha256
+from typing import Annotated, Any, BinaryIO, Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from google.genai.errors import APIError
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError, NoResultFound
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.status import (
+    HTTP_200_OK,
     HTTP_303_SEE_OTHER,
     HTTP_400_BAD_REQUEST,
     HTTP_403_FORBIDDEN,
     HTTP_404_NOT_FOUND,
+    HTTP_409_CONFLICT,
     HTTP_503_SERVICE_UNAVAILABLE,
 )
 
@@ -34,6 +41,7 @@ from frozen_vault_backend.exceptions import (
     InvalidProductTypeError,
     ProductPhotoError,
 )
+from frozen_vault_backend.orm.constants import QUICK_QUANTITY_UNITS
 from frozen_vault_backend.orm.crud.product_crud import product_crud
 from frozen_vault_backend.orm.enums.base_enums import (
     OrderByEnum,
@@ -41,7 +49,7 @@ from frozen_vault_backend.orm.enums.base_enums import (
     ProductTypeEnum,
     ProductUnitEnum,
 )
-from frozen_vault_backend.orm.models.db_models import Product
+from frozen_vault_backend.orm.models.db_models import Product, ProductSubmission
 from frozen_vault_backend.orm.schemas.product_schemas import (
     ProductCreate,
     ProductRead,
@@ -135,7 +143,12 @@ def _current_path_with_query(request: Request) -> str:
 
 def _safe_return_to(return_to: str | None, *, fallback: str = "/") -> str:
     """Keep return navigation inside the app to avoid open redirects."""
-    if return_to and return_to.startswith("/") and not return_to.startswith("//"):
+    if (
+        return_to
+        and return_to.startswith("/")
+        and not return_to.startswith("//")
+        and not re.search(r"[\x00-\x1f\\]", return_to)
+    ):
         return return_to
     return fallback
 
@@ -158,15 +171,20 @@ def _url_path_with_query(
     return _with_query_params(_url_path_for(request, route_name, **path_params), **query_params)
 
 
-def _redirect_with_flash(
-    *, return_to: str | None, message: str, level: str = "success"
-) -> RedirectResponse:
-    """Redirect to a safe relative URL with flash feedback attached."""
-    safe_return_to = _safe_return_to(return_to)
-    return RedirectResponse(
-        url=_with_query_params(safe_return_to, flash=message, flash_level=level),
-        status_code=HTTP_303_SEE_OTHER,
-    )
+def _mutation_response(
+    *, request: Request, return_to: str | None, message: str, show_confirmation: bool
+) -> Response:
+    """Confirm a completed write and return to the requested view."""
+    safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "home_page"))
+    destination = _with_query_params(safe_return_to, flash=message, flash_level="success")
+    if show_confirmation:
+        return templates.TemplateResponse(
+            request=request,
+            name="inventory/mutation_confirmation.html",
+            context={"message": message, "destination": destination},
+            headers={"Cache-Control": "no-store"},
+        )
+    return RedirectResponse(url=destination, status_code=HTTP_303_SEE_OTHER)
 
 
 def _parse_filter_date(value: str) -> date | None:
@@ -400,6 +418,7 @@ def _empty_form_data() -> dict[str, str]:
         "expiry_date_date": format_date_display(datetime.now(tz=config.brussels_tz)),
         "product_location": ProductLocationEnum.BIG_FREEZER.value,
         "product_type": ProductTypeEnum.MEAT.value,
+        "submission_id": str(uuid4()),
     }
 
 
@@ -431,6 +450,7 @@ def _render_form_page(
     product: Product | None = None,
     reselect_photo: bool = False,
     analyze_label: bool = True,
+    completed_add: ProductSubmission | None = None,
 ) -> HTMLResponse:
     """Render the shared product form page."""
     form_errors = errors or {}
@@ -457,17 +477,63 @@ def _render_form_page(
             "expiry_warning": expiry_warning,
             "is_edit": action_verb == "Update",
             "active_nav": active_nav,
-            "return_to": _safe_return_to(return_to, fallback="/web/inventory"),
+            "return_to": _safe_return_to(
+                return_to, fallback=_url_path_for(request, "inventory_home")
+            ),
             "flash": FORM_ERROR_FLASH if form_errors else None,
             "flash_level": "error",
             "photo_url": photo_url,
             **_photo_upload_context(request),
             "reselect_photo": reselect_photo,
             "analyze_label": analyze_label,
+            "completed_add": completed_add is not None,
+            "saved_edit_url": (
+                _url_path_with_query(
+                    request,
+                    "edit_product_page",
+                    query_params={"return_to": return_to},
+                    product_id=completed_add.product_id,
+                )
+                if completed_add is not None and completed_add.product_id is not None
+                else None
+            ),
             "unit_options": [enum.value for enum in ProductUnitEnum],
             "product_type_options": [enum.value for enum in ProductTypeEnum],
             "product_location_options": [enum.value for enum in ProductLocationEnum],
         },
+        headers={"Cache-Control": "no-store"} if action_verb == "Add" else None,
+        status_code=HTTP_409_CONFLICT if completed_add is not None else HTTP_200_OK,
+    )
+
+
+def _render_inventory_page(request: Request, context: dict[str, Any]) -> HTMLResponse:
+    """Render inventory results without adding a Back step for an identical URL."""
+    headers = {"Vary": "HX-Current-URL"}
+    with suppress(ValueError):
+        current_url = urlsplit(request.headers.get("HX-Current-URL", ""))
+        if current_url.path == request.url.path and dict(
+            parse_qsl(current_url.query, keep_blank_values=True)
+        ) == dict(request.query_params):
+            headers["HX-Push-Url"] = "false"
+    return templates.TemplateResponse(
+        request=request, name="inventory/index.html", context=context, headers=headers
+    )
+
+
+def _render_missing_product(request: Request, return_to: str | None) -> HTMLResponse:
+    """Offer a way back when an inventory card or edit form is stale."""
+    return templates.TemplateResponse(
+        request=request,
+        name="inventory/product_unavailable.html",
+        context={
+            "screen_title": "Product no longer available",
+            "screen_subtitle": "It may have been removed since you opened it.",
+            "return_to": _safe_return_to(
+                return_to, fallback=_url_path_for(request, "inventory_home")
+            ),
+        },
+        status_code=HTTP_404_NOT_FOUND,
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -685,7 +751,7 @@ async def inventory_home(
         limit=limit,
         active_nav="inventory",
     )
-    return templates.TemplateResponse(request=request, name="inventory/index.html", context=context)
+    return _render_inventory_page(request, context)
 
 
 @inventory_web_router.get("/web/inventory/soon", response_class=HTMLResponse)
@@ -715,7 +781,7 @@ async def inventory_soon(
         limit=limit,
         active_nav="soon",
     )
-    return templates.TemplateResponse(request=request, name="inventory/index.html", context=context)
+    return _render_inventory_page(request, context)
 
 
 @inventory_web_router.get("/web/more", response_class=HTMLResponse)
@@ -814,6 +880,15 @@ def analyze_product_label(
         ) from exc
 
 
+def _submission_fingerprint(form_data: dict[str, str], photos: list[BinaryIO]) -> str:
+    """Compare the submitted fields and photos without retaining a second copy."""
+    photo_digests = []
+    for photo in photos:
+        photo_digests.append(sha256(photo.read(MAX_PHOTO_BYTES + 1)).hexdigest())
+        photo.seek(0)
+    return sha256(json.dumps([form_data, photo_digests], sort_keys=True).encode()).hexdigest()
+
+
 @inventory_web_router.post("/web/inventory", response_class=Response, name="create_product_page")
 def create_product_page(
     request: Request,
@@ -832,6 +907,8 @@ def create_product_page(
     camera_photo: Annotated[UploadFile | None, File()] = None,
     *,
     analyze_label: Annotated[bool, Form()] = False,
+    show_confirmation: Annotated[bool, Form()] = False,
+    submission_id: Annotated[UUID | None, Form()] = None,
 ) -> Response:
     """Create a product from the mobile form and redirect back home."""
     safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "home_page"))
@@ -845,8 +922,40 @@ def create_product_page(
         product_type=product_type,
     )
     form_data["expiry_date_date"] = expiry_date_date.strip() or expiry_date.strip()[:10]
-    errors = _missing_field_errors(form_data)
     photos = [upload.file for upload in (product_photo, camera_photo) if upload and upload.filename]
+    submission = None
+    if submission_id is not None:
+        fingerprint = _submission_fingerprint(form_data, photos)
+        # The product's commit records the submission; validation failures roll both back.
+        submission = ProductSubmission(id=submission_id, fingerprint=fingerprint)
+        session.add(submission)
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            saved_submission = session.get(ProductSubmission, submission_id)
+            if saved_submission is None:
+                raise
+            if saved_submission.fingerprint == fingerprint:
+                return _mutation_response(
+                    request=request,
+                    return_to=safe_return_to,
+                    message="This add was already processed",
+                    show_confirmation=show_confirmation,
+                )
+            form_data["submission_id"] = str(submission_id)
+            return _render_form_page(
+                request=request,
+                title="Add product",
+                submit_label="Create product",
+                action_url=_url_path_for(request, "create_product_page"),
+                form_data=form_data,
+                return_to=safe_return_to,
+                completed_add=saved_submission,
+                reselect_photo=bool(photos),
+            )
+
+    errors = _missing_field_errors(form_data)
     if len(photos) > 1:
         errors["product_photo"] = "Choose or take one photo."
     try:
@@ -877,17 +986,26 @@ def create_product_page(
         if not expiry_warning:
             try:
                 product_crud.create(
-                    session=session, obj_in=create_schema, photo=photos[0] if photos else None
+                    session=session,
+                    obj_in=create_schema,
+                    photo=photos[0] if photos else None,
+                    submission=submission,
                 )
             except (InvalidProductLocationError, InvalidProductTypeError) as exc:
                 errors["__all__"] = str(exc)
             except ProductPhotoError as exc:
                 errors["product_photo"] = str(exc)
             else:
-                return _redirect_with_flash(
-                    return_to=safe_return_to, message="Product created successfully"
+                return _mutation_response(
+                    request=request,
+                    return_to=safe_return_to,
+                    message="Product created successfully",
+                    show_confirmation=show_confirmation,
                 )
 
+    if submission_id is not None:
+        session.rollback()
+    form_data["submission_id"] = str(submission_id or uuid4())
     return _render_form_page(
         request=request,
         title="Add product",
@@ -928,14 +1046,12 @@ async def edit_product_page(
     request: Request,
     product_id: int,
     session: SessionDependency,
-    return_to: str = Query(default="/web/inventory"),
+    return_to: str | None = Query(default=None),
 ) -> HTMLResponse:
     """Render the edit page for a single product."""
     product = product_crud.get(session=session, row_id=product_id)
     if product is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND, detail="Product not found in the database."
-        )
+        return _render_missing_product(request, return_to)
 
     product_view = ProductRead.from_model(product)
     form_data = _form_data_from_product(product_view)
@@ -948,6 +1064,95 @@ async def edit_product_page(
         active_nav="add",
         return_to=return_to,
         product=product,
+    )
+
+
+def _render_quantity(
+    request: Request,
+    product_id: int,
+    product: Product | None,
+    return_to: str,
+    *,
+    message: str = "",
+    status_code: int = HTTP_200_OK,
+) -> HTMLResponse:
+    """Render the confirmed state of a single quantity control."""
+    return templates.TemplateResponse(
+        request=request,
+        name="inventory/_product_quantity.html",
+        context={
+            "product": ProductRead.from_model(product) if product is not None else None,
+            "product_id": product_id,
+            "current_url": return_to,
+            "quantity_message": message,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@inventory_web_router.get("/web/inventory/{product_id}/quantity", response_class=HTMLResponse)
+def refresh_product_quantity(
+    request: Request,
+    product_id: int,
+    session: SessionDependency,
+    return_to: Annotated[str | None, Query()] = None,
+) -> HTMLResponse:
+    """Read the saved quantity after an interrupted adjustment."""
+    safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "inventory_home"))
+    product = product_crud.get(session=session, row_id=product_id)
+    if product is None:
+        return _render_quantity(
+            request, product_id, None, safe_return_to, status_code=HTTP_404_NOT_FOUND
+        )
+    return _render_quantity(request, product_id, product, safe_return_to)
+
+
+@inventory_web_router.post("/web/inventory/{product_id}/quantity", response_class=Response)
+def adjust_product_quantity(
+    request: Request,
+    product_id: int,
+    session: SessionDependency,
+    delta: Annotated[Literal["-1", "1"], Form()],
+    return_to: Annotated[str | None, Form()] = None,
+    fragment: Annotated[bool, Query()] = False,
+) -> Response:
+    """Change one counted unit without opening the full edit form."""
+    safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "inventory_home"))
+    adjusted = product_crud.adjust_quantity(session, product_id, -1 if delta == "-1" else 1)
+    product = product_crud.get(session=session, row_id=product_id)
+    if product is None:
+        if fragment:
+            return _render_quantity(
+                request, product_id, None, safe_return_to, status_code=HTTP_404_NOT_FOUND
+            )
+        return _render_missing_product(request, safe_return_to)
+
+    message = ""
+    if not adjusted:
+        if product.unit not in QUICK_QUANTITY_UNITS:
+            message = "Quick adjustments are only available for pieces and boxes."
+        elif delta == "-1":
+            message = "Use Delete to remove the last unit."
+        else:
+            message = "The maximum quantity has been reached."
+
+    if fragment:
+        return _render_quantity(
+            request,
+            product_id,
+            product,
+            safe_return_to,
+            message=message,
+            status_code=HTTP_409_CONFLICT if message else HTTP_200_OK,
+        )
+    return RedirectResponse(
+        url=_with_query_params(
+            safe_return_to,
+            flash=message or "Quantity updated",
+            flash_level="error" if message else "success",
+        ),
+        status_code=HTTP_303_SEE_OTHER,
     )
 
 
@@ -964,14 +1169,14 @@ async def update_product_page(
     unit: str = Form(default=""),
     product_location: str = Form(default=""),
     product_type: str = Form(default=""),
-    return_to: str = Form(default="/web/inventory"),
+    return_to: str | None = Form(default=None),
+    *,
+    show_confirmation: Annotated[bool, Form()] = False,
 ) -> Response:
     """Update a product from the mobile form and redirect back home."""
     product = product_crud.get(session=session, row_id=product_id)
     if product is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND, detail="Product not found in the database."
-        )
+        return _render_missing_product(request, return_to)
 
     form_data = _product_from_form(
         product_name=product_name,
@@ -1020,6 +1225,9 @@ async def update_product_page(
 
     try:
         product_crud.update(session=session, row_id=product_id, obj_in=update_schema)
+    except (NoResultFound, StaleDataError):
+        session.rollback()
+        return _render_missing_product(request, return_to)
     except (InvalidProductLocationError, InvalidProductTypeError) as exc:
         return _render_form_page(
             request=request,
@@ -1033,19 +1241,32 @@ async def update_product_page(
             product=product,
         )
 
-    return _redirect_with_flash(return_to=return_to, message="Product updated successfully")
+    return _mutation_response(
+        request=request,
+        return_to=_safe_return_to(return_to, fallback=_url_path_for(request, "inventory_home")),
+        message="Product updated successfully",
+        show_confirmation=show_confirmation,
+    )
 
 
 @inventory_web_router.post("/web/inventory/{product_id}/delete", response_class=Response)
 async def delete_product_page(
-    product_id: int, session: SessionDependency, return_to: str = Form(default="/")
+    request: Request,
+    product_id: int,
+    session: SessionDependency,
+    return_to: str | None = Form(default=None),
+    *,
+    show_confirmation: Annotated[bool, Form()] = False,
 ) -> Response:
     """Delete a product from the web UI and redirect back home."""
-    product = product_crud.get(session=session, row_id=product_id)
-    if product is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND, detail="Product not found in the database."
-        )
-
-    product_crud.remove(session=session, row_id=product.id)
-    return _redirect_with_flash(return_to=return_to, message="Product deleted successfully")
+    try:
+        product_crud.remove(session=session, row_id=product_id)
+    except (NoResultFound, StaleDataError):
+        session.rollback()
+        return _render_missing_product(request, return_to)
+    return _mutation_response(
+        request=request,
+        return_to=return_to,
+        message="Product deleted successfully",
+        show_confirmation=show_confirmation,
+    )

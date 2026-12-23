@@ -5,15 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="description" content="{% block meta_description %}Track fridge inventory, storage locations, and expiry dates with FrozenVault.{% endblock %}">
     <title>{% block title %}FrozenVault{% endblock %}</title>
+    <link rel="icon" type="image/png" href="{{ url_path_for(request, 'static', path='imgs/favicon.png') }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,650;9..144,750&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_path_for(request, 'static', path='css/app.css') }}?v={{ static_asset_version('css/app.css') }}">
-    <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+    <script src="{{ url_path_for(request, 'static', path='vendor/htmx-2.0.4.min.js') }}" defer></script>
     <script src="{{ url_path_for(request, 'static', path='js/app.js') }}?v={{ static_asset_version('js/app.js') }}" defer></script>
   </head>
   <body class="app-body">
-    <div class="app-frame">
+    <div class="mutation-status" data-mutation-feedback hidden>
+      <span data-mutation-status role="status"></span>
+      <a href="{{ url_path_for(request, 'inventory_home') }}" target="_blank" rel="noopener">Check inventory (opens in a new tab)</a>
+      <button class="secondary-button" type="button" data-mutation-recover hidden>I stopped the request</button>
+    </div>
+    {% if active_nav in ['inventory', 'soon'] %}
+      <div class="inventory-history-status" data-inventory-history hidden>
+        <p role="status"></p>
+        <button class="secondary-button" type="button" hidden>Retry previous view</button>
+      </div>
+    {% endif %}
+    <div class="app-frame"{% if active_nav in ['inventory', 'soon'] %} hx-history-elt{% endif %}>
       <div class="app-shell">
         <header class="app-header">
           <div class="header-brand">
@@ -36,7 +48,7 @@
               <span>Add</span>
             </a>
           {% elif active_nav == 'inventory' %}
-            <a id="inventory-header-action" class="header-action" href="{{ url_path_for(request, 'new_product_page') }}{% if current_url is defined %}?return_to={{ current_url | urlencode }}{% endif %}">
+            <a id="inventory-header-action" class="header-action" data-inventory-add href="{{ url_path_for(request, 'new_product_page') }}{% if current_url is defined %}?return_to={{ current_url | urlencode }}{% endif %}">
               {% set icon_name = 'plus' %}
               {% set icon_class = 'app-icon app-icon-sm' %}
               {% include 'partials/_heroicon.html' %}

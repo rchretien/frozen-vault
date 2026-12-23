@@ -1,6 +1,7 @@
 """Tests for the server-rendered inventory UI."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from html import unescape
 from io import BytesIO
@@ -318,6 +319,42 @@ def test_home_page_uses_path_only_local_urls(client: TestClient) -> None:
     assert "http://testserver" not in response.text
 
 
+@pytest.mark.parametrize("from_home", [False, True])
+def test_prefixed_edit_keeps_back_cancel_and_save_inside_app(
+    client: TestClient, *, from_home: bool
+) -> None:
+    """Home and direct edit links should resolve to a prefixed return page."""
+    product_id = _create_product_through_api(client, "Spinach")
+    prefix = "/frozen-vault"
+    edit_path = f"{prefix}/web/inventory/{product_id}/edit"
+    return_path = f"{prefix}/" if from_home else f"{prefix}/web/inventory"
+
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as prefixed_client:
+        params = {}
+        if from_home:
+            home = prefixed_client.get(f"{prefix}/")
+            assert f'href="{edit_path}?return_to={return_path}"' in home.text
+            params["return_to"] = return_path
+
+        edit = prefixed_client.get(edit_path, params=params)
+        assert f'name="return_to" value="{return_path}"' in edit.text
+        links = re.findall(
+            rf'<a\s[^>]*href="{re.escape(return_path)}"[^>]*>(.*?)</a>', edit.text, re.DOTALL
+        )
+        assert any("<span>Back</span>" in link for link in links)
+        assert any("<span>Cancel</span>" in link for link in links)
+
+        saved = prefixed_client.post(
+            f"{prefix}/web/inventory/{product_id}",
+            data=_html_form_payload(product_name="Spinach", **params),
+        )
+
+    assert saved.status_code == httpx.codes.SEE_OTHER
+    location = urlparse(saved.headers["location"])
+    assert location.path == return_path
+    assert parse_qs(location.query)["flash"] == ["Product updated successfully"]
+
+
 def test_web_pages_render_meta_descriptions(client: TestClient) -> None:
     """Full web pages should expose concise descriptions for crawlers and previews."""
     response = client.get("/web/inventory")
@@ -371,6 +408,31 @@ def test_inventory_page_renders_mobile_controls(client: TestClient) -> None:
     assert "Tools" in response.text
 
 
+def test_inventory_serves_filter_script_locally_and_renders_native_apply(
+    client: TestClient,
+) -> None:
+    """Keep filtering available without an internet connection to a CDN."""
+    with TestClient(client.app, root_path="/frozen-vault") as prefixed_client:
+        page = prefixed_client.get("/frozen-vault/web/inventory")
+        script_path = "/frozen-vault/static/vendor/htmx-2.0.4.min.js"
+        script = prefixed_client.get(script_path)
+
+    assert f'<script src="{script_path}" defer></script>' in page.text
+    assert "<div data-native-inventory-submit>" in page.text
+    assert 'type="submit">Apply filters</button>' in page.text
+    assert script.status_code == httpx.codes.OK
+
+
+def test_inventory_history_restores_without_a_full_page_reload(client: TestClient) -> None:
+    """Keep transient feedback outside the inventory history swap."""
+    page = client.get("/web/inventory")
+
+    assert 'hx-history="false"' in page.text
+    assert '"refreshOnHistoryMiss": true' not in page.text
+    assert 'class="app-frame" hx-history-elt' in page.text
+    assert page.text.index("data-inventory-history") < page.text.index("hx-history-elt")
+
+
 def test_inventory_search_enables_product_name_autocomplete(client: TestClient) -> None:
     """The inventory search should use the shared product-name autocomplete."""
     response = client.get("/web/inventory")
@@ -381,7 +443,7 @@ def test_inventory_search_enables_product_name_autocomplete(client: TestClient) 
     assert 'data-autocomplete-url="/inventory/search-names"' in response.text
     assert 'aria-autocomplete="list"' in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
-    assert 'hx-trigger="keyup changed delay:300ms, search, change"' in response.text
+    assert 'product-name-selected"' in response.text
 
 
 def test_inventory_mobile_cards_are_clickable_and_swipe_deletable(client: TestClient) -> None:
@@ -424,6 +486,129 @@ def test_inventory_filters_push_state_to_url_and_keep_filter_links(client: TestC
     assert "hx-push-url" in response.text
     assert "q=milk" in response.text
     assert 'role="tablist"' not in response.text
+
+
+@pytest.mark.parametrize("route", ["/web/inventory", "/web/inventory/soon"])
+def test_same_filter_refresh_does_not_push_duplicate_history(
+    client: TestClient, route: str
+) -> None:
+    """Refresh identical filters without adding an extra Back step."""
+    prefix = "/frozen-vault"
+    path = f"{prefix}{route}"
+    headers = {
+        "HX-Request": "true",
+        "HX-Current-URL": f"http://testserver{path}?limit=10&q=blue%20cheese",
+    }
+    with TestClient(client.app, root_path=prefix) as prefixed_client:
+        same = prefixed_client.get(path, params={"q": "blue cheese", "limit": 10}, headers=headers)
+        changed = prefixed_client.get(path, params={"q": "cheddar", "limit": 10}, headers=headers)
+
+    assert same.status_code == changed.status_code == httpx.codes.OK
+    assert same.headers["HX-Push-Url"] == "false"
+    assert "HX-Push-Url" not in changed.headers
+
+
+@pytest.mark.parametrize("unit", [ProductUnitEnum.PIECES, ProductUnitEnum.BOXES])
+def test_counted_card_updates_in_steps_and_keeps_one(
+    client: TestClient, unit: ProductUnitEnum
+) -> None:
+    """Return the confirmed count and prevent removing the last unit."""
+    product_id = _create_product_through_api(client, "Berries", quantity=2, unit=unit.value)
+    path = f"/web/inventory/{product_id}/quantity"
+    widget_id = f"product-quantity-{product_id}"
+
+    inventory = client.get("/web/inventory")
+    assert f'id="{widget_id}"' in inventory.text
+    incremented = client.post(path, params={"fragment": 1}, data={"delta": "1"})
+    assert incremented.status_code == httpx.codes.OK
+    assert f"3 {unit.value}" in incremented.text
+    assert "<!DOCTYPE html>" not in incremented.text
+
+    client.post(path, params={"fragment": 1}, data={"delta": "-1"})
+    decremented = client.post(path, params={"fragment": 1}, data={"delta": "-1"})
+    assert decremented.status_code == httpx.codes.OK
+    assert f"1 {'piece' if unit == ProductUnitEnum.PIECES else 'box'}" in decremented.text
+    assert 'name="delta" value="-1" disabled' in decremented.text
+    rejected = client.post(path, params={"fragment": 1}, data={"delta": "-1"})
+    assert rejected.status_code == httpx.codes.CONFLICT
+    assert "Use Delete to remove the last unit" in rejected.text
+    assert client.get(path).headers["cache-control"] == "no-store"
+    assert client.get("/inventory/list").json()["products"][0]["quantity"] == 1
+
+
+def test_quick_quantity_rejects_non_counted_products_and_invalid_steps(client: TestClient) -> None:
+    """Apply the same safeguards to requests made directly to the endpoint."""
+    produce = _create_product_through_api(
+        client, "Fruit", quantity=100, unit=ProductUnitEnum.GRAM.value
+    )
+    counted = _create_product_through_api(client, "Eggs", unit=ProductUnitEnum.PIECES.value)
+    inventory = client.get("/web/inventory")
+    assert f'id="product-quantity-{produce}"' not in inventory.text
+    unsupported = client.post(
+        f"/web/inventory/{produce}/quantity", params={"fragment": 1}, data={"delta": "1"}
+    )
+    invalid = client.post(
+        f"/web/inventory/{counted}/quantity", params={"fragment": 1}, data={"delta": "2"}
+    )
+    assert unsupported.status_code == httpx.codes.CONFLICT
+    assert invalid.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+    assert {
+        product["id"]: product["quantity"]
+        for product in client.get("/inventory/list").json()["products"]
+    } == {produce: 100, counted: 1}
+
+
+def test_quick_quantity_submits_natively_in_the_prefixed_app(client: TestClient) -> None:
+    """Submit without JavaScript and keep the filtered return view."""
+    product_id = _create_product_through_api(client, "Peas", unit=ProductUnitEnum.BOXES.value)
+    prefix = "/frozen-vault"
+    path = f"{prefix}/web/inventory/{product_id}/quantity"
+    return_to = f"{prefix}/web/inventory?q=peas&limit=20"
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as prefixed_client:
+        page = prefixed_client.get(return_to)
+        assert f'action="{path}"' in page.text
+        response = prefixed_client.post(path, data={"delta": "1", "return_to": return_to})
+    assert response.status_code == httpx.codes.SEE_OTHER
+    assert response.headers["location"].startswith(f"{return_to}&flash=")
+    assert client.get("/inventory/list").json()["products"][0]["quantity"] == 2
+
+
+def test_concurrent_quantity_decrements_stop_at_one(client: TestClient) -> None:
+    """Two tabs cannot both withdraw the last remaining removable unit."""
+    product_id = _create_product_through_api(client, "Frozen peas", quantity=2)
+    path = f"/web/inventory/{product_id}/quantity"
+
+    def subtract(_: int) -> int:
+        return client.post(path, params={"fragment": 1}, data={"delta": "-1"}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(subtract, range(2)))
+
+    assert sorted(statuses) == [httpx.codes.OK, httpx.codes.CONFLICT]
+    assert client.get("/inventory/list").json()["products"][0]["quantity"] == 1
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix"), [("GET", "/edit"), ("POST", ""), ("POST", "/delete")]
+)
+def test_missing_product_web_route_keeps_inventory_navigation(
+    client: TestClient, method: str, suffix: str
+) -> None:
+    """An obsolete product link should return HTML and keep the filtered return path."""
+    prefix = "/frozen-vault"
+    return_to = f"{prefix}/web/inventory?q=blue+cheese"
+    with TestClient(client.app, root_path=prefix) as prefixed_client:
+        path = f"{prefix}/web/inventory/1234{suffix}"
+        if method == "GET":
+            response = prefixed_client.get(path, params={"return_to": return_to})
+        else:
+            response = prefixed_client.post(path, data={"return_to": return_to})
+
+    assert response.status_code == httpx.codes.NOT_FOUND
+    assert response.headers["content-type"].startswith("text/html")
+    assert "Product no longer available" in response.text
+    assert f'href="{return_to}"' in response.text
+    assert "Return to inventory" in response.text
 
 
 @pytest.mark.parametrize("path", ["/web/inventory", "/web/inventory/list"])
@@ -728,6 +913,125 @@ def test_create_product_page_creates_product_and_shows_flash(client: TestClient)
     assert "Open inventory" in response.text
 
 
+def test_retrying_add_does_not_create_or_restore_a_product(client: TestClient) -> None:
+    """A completed submission must remain a replay even after the product is deleted."""
+    action = "/web/inventory"
+    payload = _html_form_payload(
+        product_name="Ricotta", submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b"
+    )
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    replay = client.post(action, data=payload)
+
+    products = client.get("/inventory/list").json()["products"]
+    assert len(products) == 1
+    assert "This add was already processed" in replay.text
+    product_id = products[0]["id"]
+    assert client.post(f"{action}/{product_id}/delete").status_code == httpx.codes.OK
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    assert client.get("/inventory/list").json()["products"] == []
+
+    payload["submission_id"] = "bfd8083b-a676-4e26-a6a9-ae560edb5c77"
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    assert len(client.get("/inventory/list").json()["products"]) == 1
+
+
+def test_retrying_an_add_with_changes_keeps_the_draft_and_links_to_the_saved_product(
+    client: TestClient,
+) -> None:
+    """A changed retry should not be mistaken for confirmation of those changes."""
+    action = "/web/inventory"
+    payload = _html_form_payload(submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b", quantity="1")
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    before = client.get("/inventory/list").json()["products"]
+    product_id = before[0]["id"]
+
+    conflict = client.post(action, data={**payload, "quantity": "5", "show_confirmation": "true"})
+
+    assert conflict.status_code == httpx.codes.CONFLICT
+    assert "Your changes weren’t saved" in conflict.text
+    assert re.search(r'<input name="quantity"[^>]* value="5"', conflict.text)
+    assert f'href="{action}/{product_id}/edit?' in conflict.text
+    assert client.get("/inventory/list").json()["products"] == before
+
+    assert client.post(f"{action}/{product_id}/delete").status_code == httpx.codes.OK
+    other_id = _create_product_through_api(client, "Different product")
+    conflict = client.post(action, data={**payload, "quantity": "5"})
+    assert conflict.status_code == httpx.codes.CONFLICT
+    assert "The original product is no longer available" in conflict.text
+    assert f'href="{action}/{other_id}/edit?' not in conflict.text
+
+
+def test_concurrent_retries_complete_one_add(client: TestClient) -> None:
+    """Concurrent submissions with the same form ID are confirmed once."""
+    data = _html_form_payload(submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b")
+
+    def submit(_: int) -> str:
+        response = client.post("/web/inventory", data=data, follow_redirects=False)
+        assert response.status_code == httpx.codes.SEE_OTHER
+        return parse_qs(urlparse(response.headers["location"]).query)["flash"][0]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        messages = list(pool.map(submit, range(6)))
+
+    assert messages.count("Product created successfully") == 1
+    assert len(client.get("/inventory/list").json()["products"]) == 1
+
+
+def test_add_form_keeps_its_submission_id_after_validation(client: TestClient) -> None:
+    """A correction can reuse its form ID; a newly opened form gets a new one."""
+
+    def submission_id(document: str) -> str:
+        match = re.search(r'name="submission_id" value="([^"]+)"', document)
+        assert match is not None
+        return match.group(1)
+
+    action = "/web/inventory"
+    key = submission_id(client.get(f"{action}/new").text)
+    assert submission_id(client.get(f"{action}/new").text) != key
+    rejected = client.post(action, data=_html_form_payload(submission_id=key, product_name=""))
+    assert submission_id(rejected.text) == key
+    saved = client.post(action, data=_html_form_payload(submission_id=key))
+    assert "Product created successfully" in saved.text
+
+
+@pytest.mark.parametrize(
+    ("operation", "message"),
+    [
+        ("create", "Product created successfully"),
+        ("update", "Product updated successfully"),
+        ("delete", "Product deleted successfully"),
+    ],
+)
+def test_mutation_can_confirm_before_loading_return_page(
+    client: TestClient, operation: str, message: str
+) -> None:
+    """Reply with a confirmation after the write, before the next page is requested."""
+    action = "/web/inventory"
+    if operation != "create":
+        product_id = _create_product_through_api(client, "Old name")
+        action += f"/{product_id}"
+    if operation == "delete":
+        action += "/delete"
+    return_to = "/frozen-vault/web/inventory?q=Ricotta"
+    payload = _html_form_payload(
+        product_name="Ricotta", return_to=return_to, show_confirmation="true"
+    )
+
+    with TestClient(
+        client.app, root_path="/frozen-vault", follow_redirects=False
+    ) as prefixed_client:
+        response = prefixed_client.post(action, data=payload)
+
+    assert response.status_code == httpx.codes.OK
+    assert response.headers["cache-control"] == "no-store"
+    assert f'<p role="status">{message}</p>' in response.text
+    assert f"{return_to}&amp;flash=" in response.text
+    products = client.get("/inventory/list").json()["products"]
+    assert [product["product_name"] for product in products] == (
+        [] if operation == "delete" else ["Ricotta"]
+    )
+
+
 def test_create_product_page_preserves_prefixed_home_flash(client: TestClient) -> None:
     """Creation should return to the app root when deployed below a URL prefix."""
     with TestClient(
@@ -735,6 +1039,9 @@ def test_create_product_page_preserves_prefixed_home_flash(client: TestClient) -
     ) as prefixed_client:
         form_response = prefixed_client.get("/web/inventory/new")
         assert 'name="return_to" value="/frozen-vault/"' in form_response.text
+        icon_path = "/frozen-vault/static/imgs/favicon.png"
+        assert f'rel="icon" type="image/png" href="{icon_path}"' in form_response.text
+        assert prefixed_client.get(icon_path).headers["content-type"] == "image/png"
 
         response = prefixed_client.post(
             "/web/inventory", data=_html_form_payload(product_name="Chili con carne")
@@ -850,7 +1157,7 @@ def test_flash_and_results_regions_are_announced(client: TestClient) -> None:
     list_response = client.get("/web/inventory/list")
 
     assert create_response.status_code == httpx.codes.OK
-    assert 'role="status"' in create_response.text
+    assert 'class="flash flash-success" role="status"' in create_response.text
     assert list_response.status_code == httpx.codes.OK
     assert 'id="inventory-results"' in list_response.text
     assert 'aria-live="polite"' in list_response.text
@@ -1001,6 +1308,35 @@ def _photo_upload(image_format: str = "JPEG") -> tuple[str, bytes, str]:
 
         image.save(data, format="JPEG", exif=image.getexif())
         return "camera.jpg", data.getvalue(), "image/jpeg"
+
+
+def test_retrying_an_add_with_a_different_photo_does_not_replace_the_saved_photo(
+    client: TestClient, photo_directory: Path
+) -> None:
+    """A replacement upload is a changed retry, even if the form fields match."""
+    data = _html_form_payload(submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b")
+    action = "/web/inventory"
+    original = _photo_upload()
+    assert client.post(action, data=data, files={"product_photo": original}).status_code == (
+        httpx.codes.OK
+    )
+    saved_file = next(photo_directory.glob("*.jpg"))
+    saved_photo = saved_file.read_bytes()
+
+    replay = client.post(action, data=data, files={"product_photo": original})
+    assert "This add was already processed" in replay.text
+    with Image.new("RGB", (10, 10), "green") as image, BytesIO() as alternate:
+        image.save(alternate, format="JPEG")
+        conflict = client.post(
+            action,
+            data=data,
+            files={"product_photo": (original[0], alternate.getvalue(), original[2])},
+        )
+
+    assert conflict.status_code == httpx.codes.CONFLICT
+    assert "The photo from this retry wasn’t saved" in conflict.text
+    assert list(photo_directory.glob("*.jpg")) == [saved_file]
+    assert saved_file.read_bytes() == saved_photo
 
 
 def test_search_by_photo_can_delete_only_the_selected_freezer_match(

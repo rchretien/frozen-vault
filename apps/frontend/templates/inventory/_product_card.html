@@ -5,7 +5,7 @@
 {% endif %}
 <div class="product-card-swipe" data-swipe-card>
   <div class="product-card-swipe-actions" aria-hidden="true">
-    <form action="{{ url_path_for(request, 'delete_product_page', product_id=product.id) }}" method="post" data-confirm="Delete {{ product.product_name }}?">
+    <form action="{{ url_path_for(request, 'delete_product_page', product_id=product.id) }}" method="post" data-confirm="Delete {{ product.product_name }}?" data-pending-message="Deleting product…">
       {% if current_url is defined %}<input type="hidden" name="return_to" value="{{ current_url }}">{% endif %}
       <button class="danger-button swipe-delete-button" type="submit" tabindex="-1">
         {% set icon_name = 'trash' %}
@@ -25,7 +25,9 @@
           </span>
           <div>
             <h3>{{ product.product_name }}</h3>
-            <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</p>
+            {% if product.unit not in quick_quantity_units %}
+              <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</p>
+            {% endif %}
           </div>
         </div>
         <div class="card-vendor-expiry" id="vendor-expiry-{{ product.id }}">
@@ -43,11 +45,15 @@
       {% endif %}
     </a>
 
+    {% if product.unit in quick_quantity_units %}
+      {% include 'inventory/_product_quantity.html' %}
+    {% endif %}
+
     <div class="card-actions utility-actions desktop-card-actions">
       <a class="secondary-button" href="{{ edit_url }}">Edit</a>
-      <form action="{{ url_path_for(request, 'delete_product_page', product_id=product.id) }}" method="post" data-confirm="Delete {{ product.product_name }}?">
+      <form action="{{ url_path_for(request, 'delete_product_page', product_id=product.id) }}" method="post" data-confirm="Delete {{ product.product_name }}?" data-pending-message="Deleting product…">
         {% if current_url is defined %}<input type="hidden" name="return_to" value="{{ current_url }}">{% endif %}
-        <button class="danger-button desktop-delete-button" type="submit">Delete</button>
+        <button class="danger-button desktop-delete-button" type="submit" aria-label="Delete {{ product.product_name }}">Delete</button>
       </form>
     </div>
   </article>

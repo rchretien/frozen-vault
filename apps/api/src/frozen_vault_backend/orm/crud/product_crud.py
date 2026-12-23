@@ -4,16 +4,20 @@ import logging
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 from difflib import SequenceMatcher
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 from unicodedata import normalize
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from frozen_vault_backend.config import config
 from frozen_vault_backend.exceptions import InvalidProductLocationError, InvalidProductTypeError
-from frozen_vault_backend.orm.constants import PRODUCT_TYPE_CATEGORY
+from frozen_vault_backend.orm.constants import (
+    MAX_QUICK_QUANTITY,
+    PRODUCT_TYPE_CATEGORY,
+    QUICK_QUANTITY_UNITS,
+)
 from frozen_vault_backend.orm.crud.base_crud import CRUDBase, PaginatedResponse
 from frozen_vault_backend.orm.crud.product_name_search import name_match_rank, name_words
 from frozen_vault_backend.orm.enums.base_enums import (
@@ -22,7 +26,12 @@ from frozen_vault_backend.orm.enums.base_enums import (
     ProductTypeEnum,
     ProductUnitEnum,
 )
-from frozen_vault_backend.orm.models.db_models import Product, ProductLocation, ProductType
+from frozen_vault_backend.orm.models.db_models import (
+    Product,
+    ProductLocation,
+    ProductSubmission,
+    ProductType,
+)
 from frozen_vault_backend.orm.schemas.product_schemas import (
     ProductCreate,
     ProductUpdate,
@@ -161,19 +170,29 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         )
 
     def create(
-        self, session: Session, obj_in: ProductCreate, *, photo: BinaryIO | None = None
+        self,
+        session: Session,
+        obj_in: ProductCreate,
+        *,
+        photo: BinaryIO | None = None,
+        submission: ProductSubmission | None = None,
     ) -> Product:
-        """Create a product with an optional local photo."""
-        if photo is None:
+        """Create a product with its optional local photo and web submission."""
+        if photo is None and submission is None:
             return super().create(session, obj_in)
 
         product = self.encode_model(obj_in, session)
-        filename = save_product_photo(photo)
-        product.image_location = filename
+        filename = save_product_photo(photo) if photo is not None else None
+        if filename is not None:
+            product.image_location = filename
+        if submission is not None:
+            product.submission = submission
         try:
             session.add(product)
             session.commit()
         except SQLAlchemyError:
+            if filename is None:
+                raise
             # A dropped connection during commit can leave a committed row.
             try:
                 session.rollback()
@@ -196,6 +215,20 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         product = super().remove(session, row_id)
         remove_product_photo(product.image_location)
         return product
+
+    def adjust_quantity(self, session: Session, row_id: int, delta: Literal[-1, 1]) -> bool:
+        """Adjust a counted product in one statement, leaving at least one unit."""
+        within_bounds = (
+            Product.quantity > 1 if delta == -1 else Product.quantity < MAX_QUICK_QUANTITY
+        )
+        adjusted_id = session.scalar(
+            update(Product)
+            .where(Product.id == row_id, Product.unit.in_(QUICK_QUANTITY_UNITS), within_bounds)
+            .values(quantity=Product.quantity + delta)
+            .returning(Product.id)
+        )
+        session.commit()
+        return adjusted_id is not None
 
     def encode_update_model(self, obj_in: ProductUpdate, session: Session) -> dict[str, Any]:
         """Encode a ProductUpdate Pydantic model to a dictionary of scalar columns."""

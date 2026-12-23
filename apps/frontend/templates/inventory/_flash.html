@@ -10,8 +10,12 @@
       {% include 'partials/_heroicon.html' %}
     </div>
     <div class="flash-copy">
-      <strong>{% if flash_level == 'error' %}Something needs attention{% else %}Update saved{% endif %}</strong>
-      <p>{{ flash }}</p>
+      {% if flash_level == 'error' %}
+        <strong>Something needs attention</strong>
+        <p>{{ flash }}</p>
+      {% else %}
+        <strong>{{ flash }}</strong>
+      {% endif %}
     </div>
   </section>
 {% endif %}
