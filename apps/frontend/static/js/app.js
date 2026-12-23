@@ -411,8 +411,8 @@ document.addEventListener("focusout", (event) => {
   }
 });
 
-const inventoryControls = document.getElementById("inventory-controls");
-if (inventoryControls) {
+function setupInventoryControls(signal) {
+  const inventoryControls = document.getElementById("inventory-controls");
   const query = inventoryControls.elements.namedItem("q");
   inventoryControls.querySelector("[data-native-inventory-submit]").hidden = Boolean(window.htmx);
   const filterError = inventoryControls.querySelector("[data-inventory-filter-error]");
@@ -427,8 +427,58 @@ if (inventoryControls) {
   });
   retryFilters.addEventListener("click", () => inventoryControls.requestSubmit());
 
-  document.addEventListener("htmx:beforeRequest", ({ detail }) => {
+  function prepareInventoryLink(event) {
+    const link = event.target.closest(".load-more-button, #inventory-scope a, [data-inventory-add]");
+    if (!link) {
+      return;
+    }
+
+    const destination = new URL(link.href);
+    const formFilters = [...new FormData(inventoryControls)].filter(([, value]) =>
+      typeof value === "string"
+    );
+    if (link.hasAttribute("data-inventory-add")) {
+      const returnUrl = new URL(inventoryControls.action);
+      for (const [name, value] of formFilters) {
+        returnUrl.searchParams.set(name, value.trim());
+      }
+      destination.searchParams.set("return_to", returnUrl.pathname + returnUrl.search);
+      link.href = destination.href;
+      return;
+    }
+
+    if (link.closest("#inventory-scope")) {
+      for (const [name, value] of formFilters) {
+        if (name !== "urgency" && destination.searchParams.has(name)) {
+          destination.searchParams.set(name, value.trim());
+        }
+      }
+      link.href = destination.href;
+      return;
+    }
+
+    if (event.type === "click" && formFilters.some(([name, value]) =>
+      name !== "limit" && destination.searchParams.has(name) &&
+      value.trim() !== destination.searchParams.get(name)
+    )) {
+      event.preventDefault();
+      event.stopPropagation();
+      document.getElementById("load-more-error").textContent =
+        "Apply the current filters before loading more products.";
+    }
+  }
+
+  for (const event of ["click", "auxclick", "contextmenu"]) {
+    document.addEventListener(event, prepareInventoryLink, { capture: true, signal });
+  }
+
+  document.addEventListener("htmx:beforeRequest", (event) => {
+    const { detail } = event;
     if (detail.target.id !== "inventory-results") {
+      return;
+    }
+    if (!historyNotice.hidden) {
+      event.preventDefault();
       return;
     }
 
@@ -441,7 +491,7 @@ if (inventoryControls) {
       source,
       previousProducts: keyboardLoadMore ? new Set(productLinks().map((link) => link.pathname)) : null,
     };
-  });
+  }, { signal });
 
   function showInventoryRequestError({ detail }) {
     if (detail.xhr !== latestRequest?.xhr) {
@@ -458,7 +508,7 @@ if (inventoryControls) {
   }
 
   for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
-    document.addEventListener(event, showInventoryRequestError);
+    document.addEventListener(event, showInventoryRequestError, { signal });
   }
 
   document.addEventListener("htmx:afterSwap", (event) => {
@@ -478,7 +528,9 @@ if (inventoryControls) {
       const firstNewProduct = productLinks().find((link) => !previousProducts.has(link.pathname));
       (firstNewProduct || heading).focus();
     }
-  });
+  }, { signal });
+
+  setupInventoryPhotoSearch(signal);
 }
 
 function formatLabelExpiry(label) {
@@ -634,8 +686,8 @@ if (analyzeLabelCheckbox) {
   });
 }
 
-const photoSearch = document.querySelector("[data-photo-search]");
-if (photoSearch) {
+function setupInventoryPhotoSearch(signal) {
+  const photoSearch = document.querySelector("[data-photo-search]");
   const form = photoSearch.closest("form");
   const query = form.elements.namedItem("q");
   const status = photoSearch.querySelector("[data-label-analysis-status]");
@@ -648,6 +700,7 @@ if (photoSearch) {
 
   query.addEventListener("input", cancelPhotoSearch);
   query.addEventListener("change", cancelPhotoSearch);
+  signal.addEventListener("abort", cancelPhotoSearch, { once: true });
   photoSearch.addEventListener("change", async (event) => {
     const input = event.target;
     if (!input.matches("input[type=file]") || !input.files.length) {
@@ -683,6 +736,52 @@ if (photoSearch) {
     query.value = name;
     status.textContent = [`Search from label: “${name}”.`, ...clues].join(" ");
     form.requestSubmit();
+  });
+}
+
+const historyNotice = document.querySelector("[data-inventory-history]");
+if (historyNotice) {
+  const frame = document.querySelector("[hx-history-elt]");
+  const status = historyNotice.querySelector("[role=status]");
+  const retry = historyNotice.querySelector("button");
+  let controls = new AbortController();
+  let historyRequest;
+  setupInventoryControls(controls.signal);
+
+  retry.addEventListener("click", () => {
+    // Retry restoration at the current history entry without leaving the page.
+    window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  });
+
+  document.addEventListener("htmx:historyCacheMiss", ({ detail }) => {
+    const previousRequest = historyRequest;
+    historyRequest = detail.xhr;
+    previousRequest?.abort();
+    historyRequest.timeout = 10_000;
+
+    frame.inert = true;
+    historyNotice.hidden = false;
+    retry.hidden = true;
+    status.textContent = "Restoring inventory…";
+    htmx.trigger("#inventory-controls", "htmx:abort");
+
+    detail.xhr.addEventListener("loadend", () => {
+      if (historyRequest === detail.xhr) {
+        historyRequest = null;
+        status.textContent = "Couldn’t restore this view. The previous results are still shown.";
+        retry.hidden = false;
+        retry.focus();
+      }
+    }, { once: true });
+  });
+
+  document.addEventListener("htmx:historyRestore", () => {
+    historyRequest = null;
+    frame.inert = false;
+    historyNotice.hidden = true;
+    controls.abort();
+    controls = new AbortController();
+    setupInventoryControls(controls.signal);
   });
 }
 

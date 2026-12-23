@@ -2084,7 +2084,8 @@ dd {
   animation: flash-in var(--motion-medium) var(--ease-out) both;
 }
 
-.mutation-status:not([hidden]) {
+.mutation-status:not([hidden]),
+.inventory-history-status:not([hidden]) {
   position: fixed;
   z-index: 60;
   inset: auto 1rem calc(5.5rem + env(safe-area-inset-bottom)) auto;
@@ -2101,6 +2102,18 @@ dd {
   margin-top: 0.3rem;
   color: var(--primary-strong);
   text-decoration: underline;
+}
+
+.inventory-history-status button {
+  margin-top: 0.5rem;
+}
+
+.inventory-history-status button[hidden] {
+  display: none;
+}
+
+.inventory-history-status p {
+  margin: 0;
 }
 
 button[aria-disabled="true"] {

@@ -419,8 +419,17 @@ def test_inventory_serves_filter_script_locally_and_renders_native_apply(
     assert f'<script src="{script_path}" defer></script>' in page.text
     assert "<div data-native-inventory-submit>" in page.text
     assert 'type="submit">Apply filters</button>' in page.text
-    assert '"refreshOnHistoryMiss": true' in page.text
     assert script.status_code == httpx.codes.OK
+
+
+def test_inventory_history_restores_without_a_full_page_reload(client: TestClient) -> None:
+    """Keep transient feedback outside the inventory history swap."""
+    page = client.get("/web/inventory")
+
+    assert 'hx-history="false"' in page.text
+    assert '"refreshOnHistoryMiss": true' not in page.text
+    assert 'class="app-frame" hx-history-elt' in page.text
+    assert page.text.index("data-inventory-history") < page.text.index("hx-history-elt")
 
 
 def test_inventory_search_enables_product_name_autocomplete(client: TestClient) -> None:
