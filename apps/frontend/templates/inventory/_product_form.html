@@ -20,6 +20,22 @@
 
   <form class="product-form" action="{{ action_url }}" method="post" data-pending-message="{{ 'Saving changes…' if is_edit else 'Creating product…' }}"{% if not is_edit %} enctype="multipart/form-data"{% endif %} novalidate>
     <input type="hidden" name="return_to" value="{{ return_to }}">
+    {% if not is_edit %}
+      <input type="hidden" name="submission_id" value="{{ form_data.submission_id }}">
+    {% endif %}
+    {% if completed_add %}
+      <div class="flash flash-error">
+        <div class="flash-copy">
+          <p role="alert">The original Add already completed. Your changes weren’t saved.</p>
+          {% if saved_edit_url %}
+            <a class="utility-link" href="{{ saved_edit_url }}" target="_blank" rel="noopener">Edit saved product (opens in a new tab)</a>
+          {% else %}
+            <p>The original product is no longer available.</p>
+          {% endif %}
+          {% if reselect_photo %}<p>The photo from this retry wasn’t saved.</p>{% endif %}
+        </div>
+      </div>
+    {% endif %}
     {% if errors.__all__ %}
       <div class="flash flash-error" role="alert" aria-live="polite">
         <p>{{ errors.__all__ }}</p>
@@ -50,7 +66,7 @@
         {% if errors.description %}<small id="field-error-description" class="field-error">{{ errors.description }}</small>{% endif %}
       </label>
 
-      {% if not is_edit %}
+      {% if not is_edit and not completed_add %}
         <div class="field-group" role="group" aria-labelledby="product-photo-label">
           <span id="product-photo-label">Product photo (optional)</span>
           {{ photo_inputs('product-photo-hint', include_names=true, error_id='product-photo-error' if errors.product_photo else '') }}
@@ -183,12 +199,14 @@
         {% include 'partials/_heroicon.html' %}
         <span>Cancel</span>
       </a>
-      <button class="primary-button" type="submit" {% if expiry_warning %}name="confirm_expiry_date" value="{{ form_data.expiry_date_date }}" aria-describedby="expiry-warning"{% endif %}>
-        {% set icon_name = 'check-circle' if 'Save' in submit_label else 'plus' %}
-        {% set icon_class = 'app-icon app-icon-sm' %}
-        {% include 'partials/_heroicon.html' %}
-        <span>{{ 'Create anyway' if expiry_warning else submit_label }}</span>
-      </button>
+      {% if not completed_add %}
+        <button class="primary-button" type="submit" {% if expiry_warning %}name="confirm_expiry_date" value="{{ form_data.expiry_date_date }}" aria-describedby="expiry-warning"{% endif %}>
+          {% set icon_name = 'check-circle' if 'Save' in submit_label else 'plus' %}
+          {% set icon_class = 'app-icon app-icon-sm' %}
+          {% include 'partials/_heroicon.html' %}
+          <span>{{ 'Create anyway' if expiry_warning else submit_label }}</span>
+        </button>
+      {% endif %}
     </div>
   </form>
 </div>

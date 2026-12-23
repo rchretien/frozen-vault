@@ -1,24 +1,29 @@
 """Server-rendered inventory routes for the mobile web UI."""
 
+import json
 import logging
 import re
 from contextlib import suppress
 from datetime import date, datetime
-from typing import Annotated, Any
+from hashlib import sha256
+from typing import Annotated, Any, BinaryIO
 from urllib.parse import parse_qsl, urlencode, urlsplit
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from google.genai.errors import APIError
 from pydantic import ValidationError
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.status import (
+    HTTP_200_OK,
     HTTP_303_SEE_OTHER,
     HTTP_400_BAD_REQUEST,
     HTTP_403_FORBIDDEN,
     HTTP_404_NOT_FOUND,
+    HTTP_409_CONFLICT,
     HTTP_503_SERVICE_UNAVAILABLE,
 )
 
@@ -43,7 +48,7 @@ from frozen_vault_backend.orm.enums.base_enums import (
     ProductTypeEnum,
     ProductUnitEnum,
 )
-from frozen_vault_backend.orm.models.db_models import Product
+from frozen_vault_backend.orm.models.db_models import Product, ProductSubmission
 from frozen_vault_backend.orm.schemas.product_schemas import (
     ProductCreate,
     ProductRead,
@@ -412,6 +417,7 @@ def _empty_form_data() -> dict[str, str]:
         "expiry_date_date": format_date_display(datetime.now(tz=config.brussels_tz)),
         "product_location": ProductLocationEnum.BIG_FREEZER.value,
         "product_type": ProductTypeEnum.MEAT.value,
+        "submission_id": str(uuid4()),
     }
 
 
@@ -443,6 +449,7 @@ def _render_form_page(
     product: Product | None = None,
     reselect_photo: bool = False,
     analyze_label: bool = True,
+    completed_add: ProductSubmission | None = None,
 ) -> HTMLResponse:
     """Render the shared product form page."""
     form_errors = errors or {}
@@ -478,10 +485,23 @@ def _render_form_page(
             **_photo_upload_context(request),
             "reselect_photo": reselect_photo,
             "analyze_label": analyze_label,
+            "completed_add": completed_add is not None,
+            "saved_edit_url": (
+                _url_path_with_query(
+                    request,
+                    "edit_product_page",
+                    query_params={"return_to": return_to},
+                    product_id=completed_add.product_id,
+                )
+                if completed_add is not None and completed_add.product_id is not None
+                else None
+            ),
             "unit_options": [enum.value for enum in ProductUnitEnum],
             "product_type_options": [enum.value for enum in ProductTypeEnum],
             "product_location_options": [enum.value for enum in ProductLocationEnum],
         },
+        headers={"Cache-Control": "no-store"} if action_verb == "Add" else None,
+        status_code=HTTP_409_CONFLICT if completed_add is not None else HTTP_200_OK,
     )
 
 
@@ -859,6 +879,15 @@ def analyze_product_label(
         ) from exc
 
 
+def _submission_fingerprint(form_data: dict[str, str], photos: list[BinaryIO]) -> str:
+    """Compare the submitted fields and photos without retaining a second copy."""
+    photo_digests = []
+    for photo in photos:
+        photo_digests.append(sha256(photo.read(MAX_PHOTO_BYTES + 1)).hexdigest())
+        photo.seek(0)
+    return sha256(json.dumps([form_data, photo_digests], sort_keys=True).encode()).hexdigest()
+
+
 @inventory_web_router.post("/web/inventory", response_class=Response, name="create_product_page")
 def create_product_page(
     request: Request,
@@ -878,6 +907,7 @@ def create_product_page(
     *,
     analyze_label: Annotated[bool, Form()] = False,
     show_confirmation: Annotated[bool, Form()] = False,
+    submission_id: Annotated[UUID | None, Form()] = None,
 ) -> Response:
     """Create a product from the mobile form and redirect back home."""
     safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "home_page"))
@@ -891,8 +921,40 @@ def create_product_page(
         product_type=product_type,
     )
     form_data["expiry_date_date"] = expiry_date_date.strip() or expiry_date.strip()[:10]
-    errors = _missing_field_errors(form_data)
     photos = [upload.file for upload in (product_photo, camera_photo) if upload and upload.filename]
+    submission = None
+    if submission_id is not None:
+        fingerprint = _submission_fingerprint(form_data, photos)
+        # The product's commit records the submission; validation failures roll both back.
+        submission = ProductSubmission(id=submission_id, fingerprint=fingerprint)
+        session.add(submission)
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            saved_submission = session.get(ProductSubmission, submission_id)
+            if saved_submission is None:
+                raise
+            if saved_submission.fingerprint == fingerprint:
+                return _mutation_response(
+                    request=request,
+                    return_to=safe_return_to,
+                    message="This add was already processed",
+                    show_confirmation=show_confirmation,
+                )
+            form_data["submission_id"] = str(submission_id)
+            return _render_form_page(
+                request=request,
+                title="Add product",
+                submit_label="Create product",
+                action_url=_url_path_for(request, "create_product_page"),
+                form_data=form_data,
+                return_to=safe_return_to,
+                completed_add=saved_submission,
+                reselect_photo=bool(photos),
+            )
+
+    errors = _missing_field_errors(form_data)
     if len(photos) > 1:
         errors["product_photo"] = "Choose or take one photo."
     try:
@@ -923,7 +985,10 @@ def create_product_page(
         if not expiry_warning:
             try:
                 product_crud.create(
-                    session=session, obj_in=create_schema, photo=photos[0] if photos else None
+                    session=session,
+                    obj_in=create_schema,
+                    photo=photos[0] if photos else None,
+                    submission=submission,
                 )
             except (InvalidProductLocationError, InvalidProductTypeError) as exc:
                 errors["__all__"] = str(exc)
@@ -937,6 +1002,9 @@ def create_product_page(
                     show_confirmation=show_confirmation,
                 )
 
+    if submission_id is not None:
+        session.rollback()
+    form_data["submission_id"] = str(submission_id or uuid4())
     return _render_form_page(
         request=request,
         title="Add product",

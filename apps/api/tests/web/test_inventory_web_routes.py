@@ -1,6 +1,7 @@
 """Tests for the server-rendered inventory UI."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from html import unescape
 from io import BytesIO
@@ -832,6 +833,87 @@ def test_create_product_page_creates_product_and_shows_flash(client: TestClient)
     assert "Open inventory" in response.text
 
 
+def test_retrying_add_does_not_create_or_restore_a_product(client: TestClient) -> None:
+    """A completed submission must remain a replay even after the product is deleted."""
+    action = "/web/inventory"
+    payload = _html_form_payload(
+        product_name="Ricotta", submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b"
+    )
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    replay = client.post(action, data=payload)
+
+    products = client.get("/inventory/list").json()["products"]
+    assert len(products) == 1
+    assert "This add was already processed" in replay.text
+    product_id = products[0]["id"]
+    assert client.post(f"{action}/{product_id}/delete").status_code == httpx.codes.OK
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    assert client.get("/inventory/list").json()["products"] == []
+
+    payload["submission_id"] = "bfd8083b-a676-4e26-a6a9-ae560edb5c77"
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    assert len(client.get("/inventory/list").json()["products"]) == 1
+
+
+def test_retrying_an_add_with_changes_keeps_the_draft_and_links_to_the_saved_product(
+    client: TestClient,
+) -> None:
+    """A changed retry should not be mistaken for confirmation of those changes."""
+    action = "/web/inventory"
+    payload = _html_form_payload(submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b", quantity="1")
+    assert client.post(action, data=payload).status_code == httpx.codes.OK
+    before = client.get("/inventory/list").json()["products"]
+    product_id = before[0]["id"]
+
+    conflict = client.post(action, data={**payload, "quantity": "5", "show_confirmation": "true"})
+
+    assert conflict.status_code == httpx.codes.CONFLICT
+    assert "Your changes weren’t saved" in conflict.text
+    assert re.search(r'<input name="quantity"[^>]* value="5"', conflict.text)
+    assert f'href="{action}/{product_id}/edit?' in conflict.text
+    assert client.get("/inventory/list").json()["products"] == before
+
+    assert client.post(f"{action}/{product_id}/delete").status_code == httpx.codes.OK
+    other_id = _create_product_through_api(client, "Different product")
+    conflict = client.post(action, data={**payload, "quantity": "5"})
+    assert conflict.status_code == httpx.codes.CONFLICT
+    assert "The original product is no longer available" in conflict.text
+    assert f'href="{action}/{other_id}/edit?' not in conflict.text
+
+
+def test_concurrent_retries_complete_one_add(client: TestClient) -> None:
+    """Concurrent submissions with the same form ID are confirmed once."""
+    data = _html_form_payload(submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b")
+
+    def submit(_: int) -> str:
+        response = client.post("/web/inventory", data=data, follow_redirects=False)
+        assert response.status_code == httpx.codes.SEE_OTHER
+        return parse_qs(urlparse(response.headers["location"]).query)["flash"][0]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        messages = list(pool.map(submit, range(6)))
+
+    assert messages.count("Product created successfully") == 1
+    assert len(client.get("/inventory/list").json()["products"]) == 1
+
+
+def test_add_form_keeps_its_submission_id_after_validation(client: TestClient) -> None:
+    """A correction can reuse its form ID; a newly opened form gets a new one."""
+
+    def submission_id(document: str) -> str:
+        match = re.search(r'name="submission_id" value="([^"]+)"', document)
+        assert match is not None
+        return match.group(1)
+
+    action = "/web/inventory"
+    key = submission_id(client.get(f"{action}/new").text)
+    assert submission_id(client.get(f"{action}/new").text) != key
+    rejected = client.post(action, data=_html_form_payload(submission_id=key, product_name=""))
+    assert submission_id(rejected.text) == key
+    saved = client.post(action, data=_html_form_payload(submission_id=key))
+    assert "Product created successfully" in saved.text
+
+
 @pytest.mark.parametrize(
     ("operation", "message"),
     [
@@ -1146,6 +1228,35 @@ def _photo_upload(image_format: str = "JPEG") -> tuple[str, bytes, str]:
 
         image.save(data, format="JPEG", exif=image.getexif())
         return "camera.jpg", data.getvalue(), "image/jpeg"
+
+
+def test_retrying_an_add_with_a_different_photo_does_not_replace_the_saved_photo(
+    client: TestClient, photo_directory: Path
+) -> None:
+    """A replacement upload is a changed retry, even if the form fields match."""
+    data = _html_form_payload(submission_id="bbd3814c-9ceb-4118-a7bd-25c2a748085b")
+    action = "/web/inventory"
+    original = _photo_upload()
+    assert client.post(action, data=data, files={"product_photo": original}).status_code == (
+        httpx.codes.OK
+    )
+    saved_file = next(photo_directory.glob("*.jpg"))
+    saved_photo = saved_file.read_bytes()
+
+    replay = client.post(action, data=data, files={"product_photo": original})
+    assert "This add was already processed" in replay.text
+    with Image.new("RGB", (10, 10), "green") as image, BytesIO() as alternate:
+        image.save(alternate, format="JPEG")
+        conflict = client.post(
+            action,
+            data=data,
+            files={"product_photo": (original[0], alternate.getvalue(), original[2])},
+        )
+
+    assert conflict.status_code == httpx.codes.CONFLICT
+    assert "The photo from this retry wasn’t saved" in conflict.text
+    assert list(photo_directory.glob("*.jpg")) == [saved_file]
+    assert saved_file.read_bytes() == saved_photo
 
 
 def test_search_by_photo_can_delete_only_the_selected_freezer_match(

@@ -1,12 +1,11 @@
 """Endpoints for utility functions."""
 
-from fastapi import APIRouter, Depends, Request
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Request
 
+from frozen_vault_backend.api.dependencies.product_dependencies import SessionDependency
 from frozen_vault_backend.api.deployment_info import DeploymentInfo, get_deployment_info
 from frozen_vault_backend.orm.crud.product_location_crud import product_location_crud
 from frozen_vault_backend.orm.crud.product_type_crud import product_type_crud
-from frozen_vault_backend.orm.database import get_session
 from frozen_vault_backend.orm.schemas.product_location_schemas import ProductLocationReadList
 from frozen_vault_backend.orm.schemas.product_type_schemas import ProductTypeReadList
 
@@ -20,10 +19,7 @@ def get_deployment(request: Request) -> DeploymentInfo:
 
 
 @utils_router.get("/product_type_list")
-async def get_product_type_list(
-    *,
-    session: Session = Depends(get_session),  # noqa: B008
-) -> ProductTypeReadList:
+async def get_product_type_list(*, session: SessionDependency) -> ProductTypeReadList:
     """Get all product types."""
     return ProductTypeReadList.from_db_product_type_list(
         product_type_list=product_type_crud.get_all(session)
@@ -31,10 +27,7 @@ async def get_product_type_list(
 
 
 @utils_router.get("/product_location_list")
-async def get_product_location_list(
-    *,
-    session: Session = Depends(get_session),  # noqa: B008
-) -> ProductLocationReadList:
+async def get_product_location_list(*, session: SessionDependency) -> ProductLocationReadList:
     """Get all product locations."""
     return ProductLocationReadList.from_db_product_location_list(
         product_location_list=product_location_crud.get_all(session)

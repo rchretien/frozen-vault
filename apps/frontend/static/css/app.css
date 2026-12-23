@@ -2104,10 +2104,12 @@ dd {
   text-decoration: underline;
 }
 
+.mutation-status button,
 .inventory-history-status button {
   margin-top: 0.5rem;
 }
 
+.mutation-status button[hidden],
 .inventory-history-status button[hidden] {
   display: none;
 }

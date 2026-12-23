@@ -22,7 +22,12 @@ from frozen_vault_backend.orm.enums.base_enums import (
     ProductTypeEnum,
     ProductUnitEnum,
 )
-from frozen_vault_backend.orm.models.db_models import Product, ProductLocation, ProductType
+from frozen_vault_backend.orm.models.db_models import (
+    Product,
+    ProductLocation,
+    ProductSubmission,
+    ProductType,
+)
 from frozen_vault_backend.orm.schemas.product_schemas import (
     ProductCreate,
     ProductUpdate,
@@ -161,19 +166,29 @@ class CRUDProduct(CRUDBase[Product, ProductCreate, ProductUpdate]):
         )
 
     def create(
-        self, session: Session, obj_in: ProductCreate, *, photo: BinaryIO | None = None
+        self,
+        session: Session,
+        obj_in: ProductCreate,
+        *,
+        photo: BinaryIO | None = None,
+        submission: ProductSubmission | None = None,
     ) -> Product:
-        """Create a product with an optional local photo."""
-        if photo is None:
+        """Create a product with its optional local photo and web submission."""
+        if photo is None and submission is None:
             return super().create(session, obj_in)
 
         product = self.encode_model(obj_in, session)
-        filename = save_product_photo(photo)
-        product.image_location = filename
+        filename = save_product_photo(photo) if photo is not None else None
+        if filename is not None:
+            product.image_location = filename
+        if submission is not None:
+            product.submission = submission
         try:
             session.add(product)
             session.commit()
         except SQLAlchemyError:
+            if filename is None:
+                raise
             # A dropped connection during commit can leave a committed row.
             try:
                 session.rollback()

@@ -16,7 +16,8 @@
   <body class="app-body">
     <div class="mutation-status" data-mutation-feedback hidden>
       <span data-mutation-status role="status"></span>
-      <a href="{{ url_path_for(request, 'inventory_home') }}">Check inventory</a>
+      <a href="{{ url_path_for(request, 'inventory_home') }}" target="_blank" rel="noopener">Check inventory (opens in a new tab)</a>
+      <button class="secondary-button" type="button" data-mutation-recover hidden>I stopped the request</button>
     </div>
     {% if active_nav in ['inventory', 'soon'] %}
       <div class="inventory-history-status" data-inventory-history hidden>

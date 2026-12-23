@@ -1,5 +1,6 @@
 const mutationFeedback = document.querySelector("[data-mutation-feedback]");
 const mutationStatus = document.querySelector("[data-mutation-status]");
+const mutationRecovery = document.querySelector("[data-mutation-recover]");
 let pendingMutation = null;
 
 function releasePendingMutation() {
@@ -9,6 +10,17 @@ function releasePendingMutation() {
     pendingMutation = null;
   }
 }
+
+function reportUnconfirmedMutation() {
+  releasePendingMutation();
+  mutationRecovery.hidden = true;
+  mutationStatus.textContent = "Couldn’t confirm the change. Check inventory before retrying.";
+}
+
+mutationRecovery?.addEventListener("click", () => {
+  reportUnconfirmedMutation();
+  mutationFeedback.querySelector("a").focus();
+});
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
@@ -48,6 +60,7 @@ document.addEventListener("submit", (event) => {
     // Keep the named "Create anyway" submitter in the native form payload.
     submitter?.setAttribute("aria-disabled", "true");
     mutationFeedback.hidden = false;
+    mutationRecovery.hidden = Boolean(window.navigation);
     mutationStatus.textContent = pendingMessage;
   }
 });
@@ -66,8 +79,7 @@ window.navigation?.addEventListener("navigate", (event) => {
 
   event.signal.addEventListener("abort", () => {
     if (pendingMutation === attempt) {
-      releasePendingMutation();
-      mutationStatus.textContent = "Couldn’t confirm the change. Check inventory before retrying.";
+      reportUnconfirmedMutation();
     }
   }, { once: true });
 });
