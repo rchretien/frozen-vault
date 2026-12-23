@@ -12,6 +12,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from google.genai.errors import APIError
 from pydantic import ValidationError
+from sqlalchemy.exc import NoResultFound
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.status import (
     HTTP_303_SEE_OTHER,
     HTTP_400_BAD_REQUEST,
@@ -497,6 +499,23 @@ def _render_inventory_page(request: Request, context: dict[str, Any]) -> HTMLRes
     )
 
 
+def _render_missing_product(request: Request, return_to: str | None) -> HTMLResponse:
+    """Offer a way back when an inventory card or edit form is stale."""
+    return templates.TemplateResponse(
+        request=request,
+        name="inventory/product_unavailable.html",
+        context={
+            "screen_title": "Product no longer available",
+            "screen_subtitle": "It may have been removed since you opened it.",
+            "return_to": _safe_return_to(
+                return_to, fallback=_url_path_for(request, "inventory_home")
+            ),
+        },
+        status_code=HTTP_404_NOT_FOUND,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _render_more_page(request: Request) -> HTMLResponse:
     """Render the lightweight utility page shown from the bottom navigation."""
     return templates.TemplateResponse(
@@ -963,9 +982,7 @@ async def edit_product_page(
     """Render the edit page for a single product."""
     product = product_crud.get(session=session, row_id=product_id)
     if product is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND, detail="Product not found in the database."
-        )
+        return _render_missing_product(request, return_to)
 
     product_view = ProductRead.from_model(product)
     form_data = _form_data_from_product(product_view)
@@ -1001,9 +1018,7 @@ async def update_product_page(
     """Update a product from the mobile form and redirect back home."""
     product = product_crud.get(session=session, row_id=product_id)
     if product is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND, detail="Product not found in the database."
-        )
+        return _render_missing_product(request, return_to)
 
     form_data = _product_from_form(
         product_name=product_name,
@@ -1052,6 +1067,9 @@ async def update_product_page(
 
     try:
         product_crud.update(session=session, row_id=product_id, obj_in=update_schema)
+    except (NoResultFound, StaleDataError):
+        session.rollback()
+        return _render_missing_product(request, return_to)
     except (InvalidProductLocationError, InvalidProductTypeError) as exc:
         return _render_form_page(
             request=request,
@@ -1078,18 +1096,16 @@ async def delete_product_page(
     request: Request,
     product_id: int,
     session: SessionDependency,
-    return_to: str = Form(default="/"),
+    return_to: str | None = Form(default=None),
     *,
     show_confirmation: Annotated[bool, Form()] = False,
 ) -> Response:
     """Delete a product from the web UI and redirect back home."""
-    product = product_crud.get(session=session, row_id=product_id)
-    if product is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND, detail="Product not found in the database."
-        )
-
-    product_crud.remove(session=session, row_id=product.id)
+    try:
+        product_crud.remove(session=session, row_id=product_id)
+    except (NoResultFound, StaleDataError):
+        session.rollback()
+        return _render_missing_product(request, return_to)
     return _mutation_response(
         request=request,
         return_to=return_to,

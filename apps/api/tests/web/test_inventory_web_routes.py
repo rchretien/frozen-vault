@@ -498,6 +498,29 @@ def test_same_filter_refresh_does_not_push_duplicate_history(
     assert "HX-Push-Url" not in changed.headers
 
 
+@pytest.mark.parametrize(
+    ("method", "suffix"), [("GET", "/edit"), ("POST", ""), ("POST", "/delete")]
+)
+def test_missing_product_web_route_keeps_inventory_navigation(
+    client: TestClient, method: str, suffix: str
+) -> None:
+    """An obsolete product link should return HTML and keep the filtered return path."""
+    prefix = "/frozen-vault"
+    return_to = f"{prefix}/web/inventory?q=blue+cheese"
+    with TestClient(client.app, root_path=prefix) as prefixed_client:
+        path = f"{prefix}/web/inventory/1234{suffix}"
+        if method == "GET":
+            response = prefixed_client.get(path, params={"return_to": return_to})
+        else:
+            response = prefixed_client.post(path, data={"return_to": return_to})
+
+    assert response.status_code == httpx.codes.NOT_FOUND
+    assert response.headers["content-type"].startswith("text/html")
+    assert "Product no longer available" in response.text
+    assert f'href="{return_to}"' in response.text
+    assert "Return to inventory" in response.text
+
+
 @pytest.mark.parametrize("path", ["/web/inventory", "/web/inventory/list"])
 def test_inventory_filters_by_vendor_expiry_and_location(client: TestClient, path: str) -> None:
     """Include both expiry boundaries and intersect the selected storage location."""

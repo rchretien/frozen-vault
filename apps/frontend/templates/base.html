@@ -15,7 +15,10 @@
     <script src="{{ url_path_for(request, 'static', path='js/app.js') }}?v={{ static_asset_version('js/app.js') }}" defer></script>
   </head>
   <body class="app-body">
-    <div class="mutation-status" data-mutation-status role="status"></div>
+    <div class="mutation-status" data-mutation-feedback hidden>
+      <span data-mutation-status role="status"></span>
+      <a href="{{ url_path_for(request, 'inventory_home') }}">Check inventory</a>
+    </div>
     <div class="app-frame">
       <div class="app-shell">
         <header class="app-header">

@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ screen_title }} · FrozenVault{% endblock %}
+
+{% block content %}
+  <section class="empty-state panel">
+    <p class="muted-text">Return to the inventory to see the products still in stock.</p>
+    <div class="empty-state-actions">
+      <a class="primary-button" href="{{ return_to }}">Return to inventory</a>
+    </div>
+  </section>
+{% endblock %}

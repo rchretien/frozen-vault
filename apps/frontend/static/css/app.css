@@ -2084,15 +2084,23 @@ dd {
   animation: flash-in var(--motion-medium) var(--ease-out) both;
 }
 
-.mutation-status:not(:empty) {
+.mutation-status:not([hidden]) {
   position: fixed;
   z-index: 60;
   inset: auto 1rem calc(5.5rem + env(safe-area-inset-bottom)) auto;
   padding: 0.6rem 0.9rem;
+  max-inline-size: calc(100% - 2rem);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   box-shadow: var(--shadow-md);
+}
+
+.mutation-status a {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--primary-strong);
+  text-decoration: underline;
 }
 
 button[aria-disabled="true"] {

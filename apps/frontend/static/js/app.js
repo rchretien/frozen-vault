@@ -1,5 +1,14 @@
+const mutationFeedback = document.querySelector("[data-mutation-feedback]");
 const mutationStatus = document.querySelector("[data-mutation-status]");
 let pendingMutation = null;
+
+function releasePendingMutation() {
+  if (pendingMutation) {
+    pendingMutation.form.removeAttribute("aria-busy");
+    pendingMutation.submitter?.removeAttribute("aria-disabled");
+    pendingMutation = null;
+  }
+}
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
@@ -38,6 +47,7 @@ document.addEventListener("submit", (event) => {
     form.setAttribute("aria-busy", "true");
     // Keep the named "Create anyway" submitter in the native form payload.
     submitter?.setAttribute("aria-disabled", "true");
+    mutationFeedback.hidden = false;
     mutationStatus.textContent = pendingMessage;
   }
 });
@@ -47,6 +57,20 @@ document.addEventListener("formdata", ({ target, formData }) => {
     formData.set("show_confirmation", "true");
   }
 }, true);
+
+window.navigation?.addEventListener("navigate", (event) => {
+  const attempt = pendingMutation;
+  if (!attempt || !event.formData || event.destination.url !== attempt.form.action) {
+    return;
+  }
+
+  event.signal.addEventListener("abort", () => {
+    if (pendingMutation === attempt) {
+      releasePendingMutation();
+      mutationStatus.textContent = "Couldn’t confirm the change. Check inventory before retrying.";
+    }
+  }, { once: true });
+});
 
 const pageUrl = new URL(window.location.href);
 const hasFlash = pageUrl.searchParams.has("flash");
@@ -60,12 +84,9 @@ window.addEventListener("pageshow", (event) => {
   if (!event.persisted) {
     return;
   }
-  if (pendingMutation) {
-    pendingMutation.form.removeAttribute("aria-busy");
-    pendingMutation.submitter?.removeAttribute("aria-disabled");
-    pendingMutation = null;
-    mutationStatus.textContent = "";
-  }
+  releasePendingMutation();
+  mutationFeedback.hidden = true;
+  mutationStatus.textContent = "";
   if (hasFlash) {
     document.querySelector(".app-shell > .flash")?.remove();
   }
