@@ -393,6 +393,7 @@ document.addEventListener("focusout", (event) => {
 const inventoryControls = document.getElementById("inventory-controls");
 if (inventoryControls) {
   const query = inventoryControls.elements.namedItem("q");
+  inventoryControls.querySelector("[data-native-inventory-submit]").hidden = Boolean(window.htmx);
   const filterError = inventoryControls.querySelector("[data-inventory-filter-error]");
   const errorMessage = filterError.querySelector("[role=alert]");
   const retryFilters = filterError.querySelector("button");
@@ -421,15 +422,22 @@ if (inventoryControls) {
     };
   });
 
-  function showFilterError({ detail }) {
-    if (detail.xhr === latestRequest?.xhr && latestRequest.source === inventoryControls) {
+  function showInventoryRequestError({ detail }) {
+    if (detail.xhr !== latestRequest?.xhr) {
+      return;
+    }
+
+    if (latestRequest.source === inventoryControls) {
       filterError.hidden = false;
       errorMessage.textContent = "Couldn’t apply filters. The previous results are still shown.";
+    } else if (latestRequest.source.matches(".load-more-button")) {
+      document.getElementById("load-more-error").textContent =
+        "Couldn’t load more products. Try again.";
     }
   }
 
   for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
-    document.addEventListener(event, showFilterError);
+    document.addEventListener(event, showInventoryRequestError);
   }
 
   document.addEventListener("htmx:afterSwap", (event) => {

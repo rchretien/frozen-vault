@@ -407,6 +407,22 @@ def test_inventory_page_renders_mobile_controls(client: TestClient) -> None:
     assert "Tools" in response.text
 
 
+def test_inventory_serves_filter_script_locally_and_renders_native_apply(
+    client: TestClient,
+) -> None:
+    """Keep filtering available without an internet connection to a CDN."""
+    with TestClient(client.app, root_path="/frozen-vault") as prefixed_client:
+        page = prefixed_client.get("/frozen-vault/web/inventory")
+        script_path = "/frozen-vault/static/vendor/htmx-2.0.4.min.js"
+        script = prefixed_client.get(script_path)
+
+    assert f'<script src="{script_path}" defer></script>' in page.text
+    assert "<div data-native-inventory-submit>" in page.text
+    assert 'type="submit">Apply filters</button>' in page.text
+    assert '"refreshOnHistoryMiss": true' in page.text
+    assert script.status_code == httpx.codes.OK
+
+
 def test_inventory_search_enables_product_name_autocomplete(client: TestClient) -> None:
     """The inventory search should use the shared product-name autocomplete."""
     response = client.get("/web/inventory")
@@ -460,6 +476,26 @@ def test_inventory_filters_push_state_to_url_and_keep_filter_links(client: TestC
     assert "hx-push-url" in response.text
     assert "q=milk" in response.text
     assert 'role="tablist"' not in response.text
+
+
+@pytest.mark.parametrize("route", ["/web/inventory", "/web/inventory/soon"])
+def test_same_filter_refresh_does_not_push_duplicate_history(
+    client: TestClient, route: str
+) -> None:
+    """Refresh identical filters without adding an extra Back step."""
+    prefix = "/frozen-vault"
+    path = f"{prefix}{route}"
+    headers = {
+        "HX-Request": "true",
+        "HX-Current-URL": f"http://testserver{path}?limit=10&q=blue%20cheese",
+    }
+    with TestClient(client.app, root_path=prefix) as prefixed_client:
+        same = prefixed_client.get(path, params={"q": "blue cheese", "limit": 10}, headers=headers)
+        changed = prefixed_client.get(path, params={"q": "cheddar", "limit": 10}, headers=headers)
+
+    assert same.status_code == changed.status_code == httpx.codes.OK
+    assert same.headers["HX-Push-Url"] == "false"
+    assert "HX-Push-Url" not in changed.headers
 
 
 @pytest.mark.parametrize("path", ["/web/inventory", "/web/inventory/list"])

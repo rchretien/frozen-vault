@@ -122,7 +122,9 @@
 
     <input type="hidden" id="inventory-limit" name="limit" value="{{ filters.limit }}">
     <input type="hidden" name="urgency" value="{{ filters.urgency }}">
-    <noscript><button class="secondary-button" type="submit">Apply filters</button></noscript>
+    <div data-native-inventory-submit>
+      <button class="secondary-button" type="submit">Apply filters</button>
+    </div>
 
     <div data-inventory-filter-error hidden>
       <p class="field-error" role="alert"></p>

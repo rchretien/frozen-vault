@@ -10,7 +10,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,650;9..144,750&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_path_for(request, 'static', path='css/app.css') }}?v={{ static_asset_version('css/app.css') }}">
-    <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+    <meta name="htmx-config" content='{"refreshOnHistoryMiss": true}'>
+    <script src="{{ url_path_for(request, 'static', path='vendor/htmx-2.0.4.min.js') }}" defer></script>
     <script src="{{ url_path_for(request, 'static', path='js/app.js') }}?v={{ static_asset_version('js/app.js') }}" defer></script>
   </head>
   <body class="app-body">

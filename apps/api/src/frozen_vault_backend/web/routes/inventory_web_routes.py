@@ -5,7 +5,7 @@ import re
 from contextlib import suppress
 from datetime import date, datetime
 from typing import Annotated, Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
@@ -483,6 +483,20 @@ def _render_form_page(
     )
 
 
+def _render_inventory_page(request: Request, context: dict[str, Any]) -> HTMLResponse:
+    """Render inventory results without adding a Back step for an identical URL."""
+    headers = {"Vary": "HX-Current-URL"}
+    with suppress(ValueError):
+        current_url = urlsplit(request.headers.get("HX-Current-URL", ""))
+        if current_url.path == request.url.path and dict(
+            parse_qsl(current_url.query, keep_blank_values=True)
+        ) == dict(request.query_params):
+            headers["HX-Push-Url"] = "false"
+    return templates.TemplateResponse(
+        request=request, name="inventory/index.html", context=context, headers=headers
+    )
+
+
 def _render_more_page(request: Request) -> HTMLResponse:
     """Render the lightweight utility page shown from the bottom navigation."""
     return templates.TemplateResponse(
@@ -697,7 +711,7 @@ async def inventory_home(
         limit=limit,
         active_nav="inventory",
     )
-    return templates.TemplateResponse(request=request, name="inventory/index.html", context=context)
+    return _render_inventory_page(request, context)
 
 
 @inventory_web_router.get("/web/inventory/soon", response_class=HTMLResponse)
@@ -727,7 +741,7 @@ async def inventory_soon(
         limit=limit,
         active_nav="soon",
     )
-    return templates.TemplateResponse(request=request, name="inventory/index.html", context=context)
+    return _render_inventory_page(request, context)
 
 
 @inventory_web_router.get("/web/more", response_class=HTMLResponse)

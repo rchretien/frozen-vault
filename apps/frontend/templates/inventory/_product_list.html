@@ -57,9 +57,11 @@
           hx-target="#inventory-results"
           hx-select="#inventory-results"
           hx-swap="outerHTML"
+          aria-describedby="load-more-error"
         >
           Load more
         </a>
+        <p id="load-more-error" class="field-error" role="alert"></p>
       </div>
     {% endif %}
   {% else %}
