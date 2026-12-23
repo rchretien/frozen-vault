@@ -467,7 +467,9 @@ def _render_form_page(
             "expiry_warning": expiry_warning,
             "is_edit": action_verb == "Update",
             "active_nav": active_nav,
-            "return_to": _safe_return_to(return_to, fallback="/web/inventory"),
+            "return_to": _safe_return_to(
+                return_to, fallback=_url_path_for(request, "inventory_home")
+            ),
             "flash": FORM_ERROR_FLASH if form_errors else None,
             "flash_level": "error",
             "photo_url": photo_url,
@@ -942,7 +944,7 @@ async def edit_product_page(
     request: Request,
     product_id: int,
     session: SessionDependency,
-    return_to: str = Query(default="/web/inventory"),
+    return_to: str | None = Query(default=None),
 ) -> HTMLResponse:
     """Render the edit page for a single product."""
     product = product_crud.get(session=session, row_id=product_id)
@@ -978,7 +980,7 @@ async def update_product_page(
     unit: str = Form(default=""),
     product_location: str = Form(default=""),
     product_type: str = Form(default=""),
-    return_to: str = Form(default="/web/inventory"),
+    return_to: str | None = Form(default=None),
     *,
     show_confirmation: Annotated[bool, Form()] = False,
 ) -> Response:
@@ -1051,7 +1053,7 @@ async def update_product_page(
 
     return _mutation_response(
         request=request,
-        return_to=return_to,
+        return_to=_safe_return_to(return_to, fallback=_url_path_for(request, "inventory_home")),
         message="Product updated successfully",
         show_confirmation=show_confirmation,
     )

@@ -63,7 +63,10 @@
           </label>
           <small id="photo-analysis-hint" class="field-hint">When checked, the selected photo is sent to Google Gemini if analysis is available.</small>
           <small class="field-hint" data-label-analysis-status role="status"></small>
-          <small class="photo-filename" data-photo-filename aria-live="polite"></small>
+          <div class="photo-selection" data-photo-selection hidden>
+            <small class="photo-filename" data-photo-filename aria-live="polite"></small>
+            <button class="secondary-button" type="button" data-remove-photo>Remove photo</button>
+          </div>
           <small id="product-photo-hint" class="field-hint">
             {% if reselect_photo %}Please choose the photo again or leave it blank to continue without one.{% else %}Choose a photo up to {{ max_photo_mb }} MB.{% endif %}
           </small>

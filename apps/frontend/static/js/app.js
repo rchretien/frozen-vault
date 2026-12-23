@@ -86,9 +86,11 @@ document.addEventListener("change", (event) => {
       }
     });
   }
-  const filename = photo.form?.querySelector("[data-photo-filename]");
-  if (filename) {
-    filename.textContent = photo.files?.[0]?.name || "";
+  const selection = photo.form?.querySelector("[data-photo-selection]");
+  if (selection) {
+    const filename = photo.files?.[0]?.name || "";
+    selection.hidden = !filename;
+    selection.querySelector("[data-photo-filename]").textContent = filename;
   }
 });
 
@@ -224,6 +226,7 @@ function selectProductName(input, option, dismissKeyboard = false) {
   if (!changedOnBlur) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
+  input.dispatchEvent(new Event("product-name-selected", { bubbles: true }));
 }
 
 function renderProductNameSuggestions(input, names) {
@@ -387,6 +390,68 @@ document.addEventListener("focusout", (event) => {
   }
 });
 
+const inventoryControls = document.getElementById("inventory-controls");
+if (inventoryControls) {
+  const query = inventoryControls.elements.namedItem("q");
+  const filterError = inventoryControls.querySelector("[data-inventory-filter-error]");
+  const errorMessage = filterError.querySelector("[role=alert]");
+  const retryFilters = filterError.querySelector("button");
+  const productLinks = () => [...document.querySelectorAll("#inventory-results .product-card-main")];
+  let latestRequest;
+
+  inventoryControls.addEventListener("submit", () => {
+    closeProductNameSuggestions(query);
+    query.blur();
+  });
+  retryFilters.addEventListener("click", () => inventoryControls.requestSubmit());
+
+  document.addEventListener("htmx:beforeRequest", ({ detail }) => {
+    if (detail.target.id !== "inventory-results") {
+      return;
+    }
+
+    const source = detail.elt;
+    const keyboardLoadMore = source.matches(".load-more-button") &&
+      source === document.activeElement &&
+      detail.requestConfig.triggeringEvent?.detail === 0;
+    latestRequest = {
+      xhr: detail.xhr,
+      source,
+      previousProducts: keyboardLoadMore ? new Set(productLinks().map((link) => link.pathname)) : null,
+    };
+  });
+
+  function showFilterError({ detail }) {
+    if (detail.xhr === latestRequest?.xhr && latestRequest.source === inventoryControls) {
+      filterError.hidden = false;
+      errorMessage.textContent = "Couldn’t apply filters. The previous results are still shown.";
+    }
+  }
+
+  for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
+    document.addEventListener(event, showFilterError);
+  }
+
+  document.addEventListener("htmx:afterSwap", (event) => {
+    if (event.target.id !== "inventory-results" || event.detail.xhr !== latestRequest?.xhr) {
+      return;
+    }
+
+    const heading = event.target.querySelector(".list-header h3");
+    const { source, previousProducts } = latestRequest;
+    if (source === inventoryControls) {
+      if (document.activeElement === retryFilters) {
+        heading.focus();
+      }
+      filterError.hidden = true;
+      errorMessage.textContent = "";
+    } else if (previousProducts && document.activeElement === document.body) {
+      const firstNewProduct = productLinks().find((link) => !previousProducts.has(link.pathname));
+      (firstNewProduct || heading).focus();
+    }
+  });
+}
+
 function formatLabelExpiry(label) {
   return label.expiry_date?.split("-").reverse().join("/");
 }
@@ -511,6 +576,19 @@ if (analyzeLabelCheckbox) {
   }
 
   form.addEventListener("input", rememberEdit);
+  form.querySelector("[data-remove-photo]").addEventListener("click", () => {
+    const selected = photoInputs.find((input) => input.files.length);
+    if (!selected) {
+      return;
+    }
+    photoInputs.forEach((input) => {
+      input.value = "";
+      input.setCustomValidity("");
+    });
+    selected.focus();
+    selected.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
   form.addEventListener("change", (event) => {
     rememberEdit(event);
     if (event.target === analyzeLabelCheckbox) {

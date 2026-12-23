@@ -4,6 +4,7 @@
 {% block meta_description %}See fridge inventory totals, urgent expiring items, and quick actions in FrozenVault.{% endblock %}
 
 {% block content %}
+  {% set home_url = url_path_for(request, 'home_page') %}
   <section class="screen-stack">
     <section class="screen-summary home-summary" aria-label="Welcome dashboard">
       <div class="summary-copy-block">
@@ -104,7 +105,7 @@
             {% for product in urgent_preview %}
               {% set type_visual = product_type_visual(product.product_type) %}
               {% set product_status = expiry_status(product.best_quality_until) %}
-              <a class="home-list-row tone-{{ type_visual.tone }}" href="{{ url_path_for(request, 'edit_product_page', product_id=product.id) }}?return_to=/">
+              <a class="home-list-row tone-{{ type_visual.tone }}" href="{{ url_path_for(request, 'edit_product_page', product_id=product.id) }}?return_to={{ home_url | urlencode }}">
                 <span class="product-card-icon home-list-icon" aria-hidden="true">
                   {% include 'partials/_product_type_icon.html' %}
                 </span>
@@ -144,7 +145,7 @@
           <div class="home-list">
             {% for product in recent_preview %}
               {% set type_visual = product_type_visual(product.product_type) %}
-              <a class="home-list-row tone-{{ type_visual.tone }}" href="{{ url_path_for(request, 'edit_product_page', product_id=product.id) }}?return_to=/">
+              <a class="home-list-row tone-{{ type_visual.tone }}" href="{{ url_path_for(request, 'edit_product_page', product_id=product.id) }}?return_to={{ home_url | urlencode }}">
                 <span class="product-card-icon home-list-icon" aria-hidden="true">
                   {% include 'partials/_product_type_icon.html' %}
                 </span>

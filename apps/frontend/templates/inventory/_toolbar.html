@@ -6,7 +6,7 @@
     action="{{ filter_action_url }}"
     method="get"
     hx-get="{{ filter_action_url }}"
-    hx-trigger="submit, change target:.inventory-filter"
+    hx-trigger="submit, change target:.inventory-filter, input target:.inventory-search-input changed delay:300ms, product-name-selected"
   >
     <fieldset class="location-filter">
       <legend>Storage location</legend>
@@ -35,19 +35,18 @@
         <input
           type="search"
           name="q"
+          class="inventory-search-input"
           value="{{ filters.q }}"
           placeholder="Start typing a product name…"
           maxlength="50"
           autocomplete="off"
+          enterkeyhint="search"
           role="combobox"
           aria-autocomplete="list"
           aria-controls="product-name-suggestions"
           aria-expanded="false"
           data-product-name-autocomplete
           data-autocomplete-url="{{ url_path_for(request, 'search_product_names') }}"
-          hx-get="{{ filter_action_url }}"
-          hx-trigger="keyup changed delay:300ms, search, change"
-          hx-include="#inventory-controls"
         >
       </div>
       <div id="product-name-suggestions" class="product-name-suggestions" role="listbox" hidden></div>
@@ -124,6 +123,11 @@
     <input type="hidden" id="inventory-limit" name="limit" value="{{ filters.limit }}">
     <input type="hidden" name="urgency" value="{{ filters.urgency }}">
     <noscript><button class="secondary-button" type="submit">Apply filters</button></noscript>
+
+    <div data-inventory-filter-error hidden>
+      <p class="field-error" role="alert"></p>
+      <button class="secondary-button" type="button">Retry filters</button>
+    </div>
 
     <div id="inventory-reset">
       {%- if can_reset_filters %}

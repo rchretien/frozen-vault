@@ -590,6 +590,15 @@ dd {
   scroll-margin-bottom: 6rem;
 }
 
+#inventory-details {
+  scroll-margin-top: 8rem;
+}
+
+.analytics-bar-heading strong,
+.analytics-breakdown-item strong {
+  overflow-wrap: anywhere;
+}
+
 .stock-overview .analytics-chart-header {
   flex-wrap: wrap;
   gap: 0.5rem 1rem;
@@ -1360,6 +1369,13 @@ dd {
   margin: 0;
   padding: 0;
   accent-color: var(--primary);
+}
+
+.photo-selection:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
 }
 
 .photo-filename {

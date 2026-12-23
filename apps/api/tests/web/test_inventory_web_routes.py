@@ -318,6 +318,42 @@ def test_home_page_uses_path_only_local_urls(client: TestClient) -> None:
     assert "http://testserver" not in response.text
 
 
+@pytest.mark.parametrize("from_home", [False, True])
+def test_prefixed_edit_keeps_back_cancel_and_save_inside_app(
+    client: TestClient, *, from_home: bool
+) -> None:
+    """Home and direct edit links should resolve to a prefixed return page."""
+    product_id = _create_product_through_api(client, "Spinach")
+    prefix = "/frozen-vault"
+    edit_path = f"{prefix}/web/inventory/{product_id}/edit"
+    return_path = f"{prefix}/" if from_home else f"{prefix}/web/inventory"
+
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as prefixed_client:
+        params = {}
+        if from_home:
+            home = prefixed_client.get(f"{prefix}/")
+            assert f'href="{edit_path}?return_to={return_path}"' in home.text
+            params["return_to"] = return_path
+
+        edit = prefixed_client.get(edit_path, params=params)
+        assert f'name="return_to" value="{return_path}"' in edit.text
+        links = re.findall(
+            rf'<a\s[^>]*href="{re.escape(return_path)}"[^>]*>(.*?)</a>', edit.text, re.DOTALL
+        )
+        assert any("<span>Back</span>" in link for link in links)
+        assert any("<span>Cancel</span>" in link for link in links)
+
+        saved = prefixed_client.post(
+            f"{prefix}/web/inventory/{product_id}",
+            data=_html_form_payload(product_name="Spinach", **params),
+        )
+
+    assert saved.status_code == httpx.codes.SEE_OTHER
+    location = urlparse(saved.headers["location"])
+    assert location.path == return_path
+    assert parse_qs(location.query)["flash"] == ["Product updated successfully"]
+
+
 def test_web_pages_render_meta_descriptions(client: TestClient) -> None:
     """Full web pages should expose concise descriptions for crawlers and previews."""
     response = client.get("/web/inventory")
@@ -381,7 +417,7 @@ def test_inventory_search_enables_product_name_autocomplete(client: TestClient) 
     assert 'data-autocomplete-url="/inventory/search-names"' in response.text
     assert 'aria-autocomplete="list"' in response.text
     assert 'class="product-name-suggestions" role="listbox" hidden' in response.text
-    assert 'hx-trigger="keyup changed delay:300ms, search, change"' in response.text
+    assert 'product-name-selected"' in response.text
 
 
 def test_inventory_mobile_cards_are_clickable_and_swipe_deletable(client: TestClient) -> None:
