@@ -797,6 +797,155 @@ if (historyNotice) {
   });
 }
 
+const quantityUpdates = new Map();
+let activeInventoryRead;
+
+function showQuantityPending(widget, state) {
+  widget.setAttribute("aria-busy", String(state.pending));
+  widget.querySelector("fieldset").disabled = true;
+  widget.querySelector("[data-quantity-status]").textContent = state.message;
+  widget.querySelector("[data-quantity-refresh]").hidden = state.pending;
+}
+
+function trackInventoryQuantityRead(xhr) {
+  const updates = new Map();
+  activeInventoryRead = updates;
+  xhr.addEventListener("loadend", () => {
+    if (activeInventoryRead === updates) {
+      activeInventoryRead = undefined;
+    }
+  }, { once: true });
+}
+
+function restoreQuantityControls() {
+  // A list response that started before an adjustment may contain the older count.
+  for (const [id, content] of activeInventoryRead ?? []) {
+    document.getElementById(id)?.querySelector("[data-quantity-content]").replaceWith(content);
+  }
+  for (const [id, state] of quantityUpdates) {
+    const widget = document.getElementById(id);
+    if (widget?.querySelector("fieldset")) {
+      showQuantityPending(widget, state);
+    }
+  }
+}
+
+document.addEventListener("htmx:beforeSend", ({ detail }) => {
+  if (detail.target.id === "inventory-results") {
+    trackInventoryQuantityRead(detail.xhr);
+  }
+});
+document.addEventListener("htmx:historyCacheMiss", ({ detail }) => {
+  trackInventoryQuantityRead(detail.xhr);
+});
+document.addEventListener("htmx:historyRestore", restoreQuantityControls);
+document.addEventListener("htmx:afterSwap", ({ target }) => {
+  if (target.id === "inventory-results") {
+    restoreQuantityControls();
+  }
+});
+
+async function updateProductQuantity(widget, submitter) {
+  const previous = quantityUpdates.get(widget.id);
+  if (previous?.pending || (previous && submitter)) {
+    return;
+  }
+
+  const form = widget.querySelector("[data-quantity-form]");
+  const url = new URL(form.action);
+  const body = submitter ? new FormData(form) : undefined;
+  if (submitter) {
+    url.searchParams.set("fragment", "1");
+    body.set("delta", submitter.value);
+  } else {
+    url.searchParams.set("return_to", form.elements.namedItem("return_to").value);
+  }
+
+  const hadFocus = widget.contains(document.activeElement);
+  const state = {
+    pending: true,
+    message: submitter ? "Updating quantity…" : "Refreshing quantity…",
+  };
+  quantityUpdates.set(widget.id, state);
+  showQuantityPending(widget, state);
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 10_000);
+  let content;
+  let message;
+  try {
+    const response = await fetch(url, {
+      method: submitter ? "POST" : "GET",
+      body,
+      signal: controller.signal,
+      redirect: "error",
+    });
+    if (!response.ok && response.status !== 409 && response.status !== 404) {
+      throw new Error("Quantity request failed");
+    }
+    const html = new DOMParser().parseFromString(await response.text(), "text/html");
+    const result = html.getElementById(widget.id);
+    content = result?.querySelector("[data-quantity-content]");
+    if (!content) {
+      throw new Error("Quantity response is missing");
+    }
+    message = result.querySelector("[data-quantity-status]").textContent.trim();
+  } catch {
+    state.pending = false;
+    state.message = submitter
+      ? "Couldn’t confirm the change. Refresh the quantity before adjusting it again."
+      : "Couldn’t refresh the quantity. Try again.";
+  } finally {
+    window.clearTimeout(timeout);
+  }
+
+  const current = document.getElementById(widget.id);
+  const restoreFocus = current === widget && hadFocus &&
+    (document.activeElement === document.body || widget.contains(document.activeElement));
+  if (!content) {
+    if (current?.querySelector("fieldset")) {
+      showQuantityPending(current, state);
+      if (restoreFocus) {
+        current.querySelector("[data-quantity-refresh]").focus({ preventScroll: true });
+      }
+    }
+    return;
+  }
+
+  quantityUpdates.delete(widget.id);
+  activeInventoryRead?.set(widget.id, content.cloneNode(true));
+  if (!current) {
+    return;
+  }
+  current.querySelector("[data-quantity-content]").replaceWith(content);
+  current.setAttribute("aria-busy", "false");
+  current.querySelector("[data-quantity-refresh]").hidden = true;
+  const value = content.querySelector("[data-quantity-value]")?.textContent.trim();
+  current.querySelector("[data-quantity-status]").textContent = message || `Quantity: ${value}.`;
+  if (restoreFocus) {
+    const next = content.querySelector(`button[value="${submitter?.value}"]:not(:disabled)`) ??
+      content.querySelector("button:not(:disabled), a") ?? current;
+    next.focus({ preventScroll: true });
+  }
+}
+
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || !form.matches("[data-quantity-form]") ||
+    !event.submitter || !window.fetch || !window.AbortController) {
+    return;
+  }
+  event.preventDefault();
+  updateProductQuantity(form.closest("[data-product-quantity]"), event.submitter);
+});
+
+document.addEventListener("click", (event) => {
+  const refresh = event.target.closest("[data-quantity-refresh]");
+  if (refresh) {
+    updateProductQuantity(refresh.closest("[data-product-quantity]"));
+  }
+});
+
 const SWIPE_REVEAL_WIDTH = 108;
 const SWIPE_OPEN_THRESHOLD = 54;
 const SWIPE_INTENT_THRESHOLD = 10;
@@ -854,7 +1003,9 @@ function closeOpenSwipeCards(exceptCard = null) {
 }
 
 function shouldIgnoreSwipeStart(target) {
-  return Boolean(target.closest(".product-card-swipe-actions, .desktop-card-actions"));
+  return Boolean(target.closest(
+    ".product-card-swipe-actions, .desktop-card-actions, [data-product-quantity]"
+  ));
 }
 
 document.addEventListener("pointerdown", (event) => {

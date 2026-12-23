@@ -6,7 +6,7 @@ import re
 from contextlib import suppress
 from datetime import date, datetime
 from hashlib import sha256
-from typing import Annotated, Any, BinaryIO
+from typing import Annotated, Any, BinaryIO, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID, uuid4
 
@@ -41,6 +41,7 @@ from frozen_vault_backend.exceptions import (
     InvalidProductTypeError,
     ProductPhotoError,
 )
+from frozen_vault_backend.orm.constants import QUICK_QUANTITY_UNITS
 from frozen_vault_backend.orm.crud.product_crud import product_crud
 from frozen_vault_backend.orm.enums.base_enums import (
     OrderByEnum,
@@ -1063,6 +1064,95 @@ async def edit_product_page(
         active_nav="add",
         return_to=return_to,
         product=product,
+    )
+
+
+def _render_quantity(
+    request: Request,
+    product_id: int,
+    product: Product | None,
+    return_to: str,
+    *,
+    message: str = "",
+    status_code: int = HTTP_200_OK,
+) -> HTMLResponse:
+    """Render the confirmed state of a single quantity control."""
+    return templates.TemplateResponse(
+        request=request,
+        name="inventory/_product_quantity.html",
+        context={
+            "product": ProductRead.from_model(product) if product is not None else None,
+            "product_id": product_id,
+            "current_url": return_to,
+            "quantity_message": message,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@inventory_web_router.get("/web/inventory/{product_id}/quantity", response_class=HTMLResponse)
+def refresh_product_quantity(
+    request: Request,
+    product_id: int,
+    session: SessionDependency,
+    return_to: Annotated[str | None, Query()] = None,
+) -> HTMLResponse:
+    """Read the saved quantity after an interrupted adjustment."""
+    safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "inventory_home"))
+    product = product_crud.get(session=session, row_id=product_id)
+    if product is None:
+        return _render_quantity(
+            request, product_id, None, safe_return_to, status_code=HTTP_404_NOT_FOUND
+        )
+    return _render_quantity(request, product_id, product, safe_return_to)
+
+
+@inventory_web_router.post("/web/inventory/{product_id}/quantity", response_class=Response)
+def adjust_product_quantity(
+    request: Request,
+    product_id: int,
+    session: SessionDependency,
+    delta: Annotated[Literal["-1", "1"], Form()],
+    return_to: Annotated[str | None, Form()] = None,
+    fragment: Annotated[bool, Query()] = False,
+) -> Response:
+    """Change one counted unit without opening the full edit form."""
+    safe_return_to = _safe_return_to(return_to, fallback=_url_path_for(request, "inventory_home"))
+    adjusted = product_crud.adjust_quantity(session, product_id, -1 if delta == "-1" else 1)
+    product = product_crud.get(session=session, row_id=product_id)
+    if product is None:
+        if fragment:
+            return _render_quantity(
+                request, product_id, None, safe_return_to, status_code=HTTP_404_NOT_FOUND
+            )
+        return _render_missing_product(request, safe_return_to)
+
+    message = ""
+    if not adjusted:
+        if product.unit not in QUICK_QUANTITY_UNITS:
+            message = "Quick adjustments are only available for pieces and boxes."
+        elif delta == "-1":
+            message = "Use Delete to remove the last unit."
+        else:
+            message = "The maximum quantity has been reached."
+
+    if fragment:
+        return _render_quantity(
+            request,
+            product_id,
+            product,
+            safe_return_to,
+            message=message,
+            status_code=HTTP_409_CONFLICT if message else HTTP_200_OK,
+        )
+    return RedirectResponse(
+        url=_with_query_params(
+            safe_return_to,
+            flash=message or "Quantity updated",
+            flash_level="error" if message else "success",
+        ),
+        status_code=HTTP_303_SEE_OTHER,
     )
 
 

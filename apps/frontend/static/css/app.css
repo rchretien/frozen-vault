@@ -1869,6 +1869,44 @@ dd {
   outline-offset: 0.35rem;
 }
 
+.product-quantity {
+  position: relative;
+  z-index: 1;
+}
+
+.quantity-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.quantity-stepper button {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  font-size: 1.15rem;
+}
+
+.quantity-stepper button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.product-quantity [data-quantity-status] {
+  margin: 0;
+}
+
+.product-quantity [data-quantity-status]:not(:empty) {
+  margin-block-start: 0.25rem;
+}
+
+.product-quantity [data-quantity-refresh][hidden] {
+  display: none;
+}
+
 .product-card::after {
   content: "";
   position: absolute;

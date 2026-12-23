@@ -25,7 +25,9 @@
           </span>
           <div>
             <h3>{{ product.product_name }}</h3>
-            <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</p>
+            {% if product.unit not in quick_quantity_units %}
+              <p class="product-inline-meta">{{ product.quantity }} {{ product_unit_label(product.unit, product.quantity) }}</p>
+            {% endif %}
           </div>
         </div>
         <div class="card-vendor-expiry" id="vendor-expiry-{{ product.id }}">
@@ -42,6 +44,10 @@
         <p class="product-inline-meta">{{ product.description }}</p>
       {% endif %}
     </a>
+
+    {% if product.unit in quick_quantity_units %}
+      {% include 'inventory/_product_quantity.html' %}
+    {% endif %}
 
     <div class="card-actions utility-actions desktop-card-actions">
       <a class="secondary-button" href="{{ edit_url }}">Edit</a>

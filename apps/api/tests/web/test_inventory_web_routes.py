@@ -508,6 +508,86 @@ def test_same_filter_refresh_does_not_push_duplicate_history(
     assert "HX-Push-Url" not in changed.headers
 
 
+@pytest.mark.parametrize("unit", [ProductUnitEnum.PIECES, ProductUnitEnum.BOXES])
+def test_counted_card_updates_in_steps_and_keeps_one(
+    client: TestClient, unit: ProductUnitEnum
+) -> None:
+    """Return the confirmed count and prevent removing the last unit."""
+    product_id = _create_product_through_api(client, "Berries", quantity=2, unit=unit.value)
+    path = f"/web/inventory/{product_id}/quantity"
+    widget_id = f"product-quantity-{product_id}"
+
+    inventory = client.get("/web/inventory")
+    assert f'id="{widget_id}"' in inventory.text
+    incremented = client.post(path, params={"fragment": 1}, data={"delta": "1"})
+    assert incremented.status_code == httpx.codes.OK
+    assert f"3 {unit.value}" in incremented.text
+    assert "<!DOCTYPE html>" not in incremented.text
+
+    client.post(path, params={"fragment": 1}, data={"delta": "-1"})
+    decremented = client.post(path, params={"fragment": 1}, data={"delta": "-1"})
+    assert decremented.status_code == httpx.codes.OK
+    assert f"1 {'piece' if unit == ProductUnitEnum.PIECES else 'box'}" in decremented.text
+    assert 'name="delta" value="-1" disabled' in decremented.text
+    rejected = client.post(path, params={"fragment": 1}, data={"delta": "-1"})
+    assert rejected.status_code == httpx.codes.CONFLICT
+    assert "Use Delete to remove the last unit" in rejected.text
+    assert client.get(path).headers["cache-control"] == "no-store"
+    assert client.get("/inventory/list").json()["products"][0]["quantity"] == 1
+
+
+def test_quick_quantity_rejects_non_counted_products_and_invalid_steps(client: TestClient) -> None:
+    """Apply the same safeguards to requests made directly to the endpoint."""
+    produce = _create_product_through_api(
+        client, "Fruit", quantity=100, unit=ProductUnitEnum.GRAM.value
+    )
+    counted = _create_product_through_api(client, "Eggs", unit=ProductUnitEnum.PIECES.value)
+    inventory = client.get("/web/inventory")
+    assert f'id="product-quantity-{produce}"' not in inventory.text
+    unsupported = client.post(
+        f"/web/inventory/{produce}/quantity", params={"fragment": 1}, data={"delta": "1"}
+    )
+    invalid = client.post(
+        f"/web/inventory/{counted}/quantity", params={"fragment": 1}, data={"delta": "2"}
+    )
+    assert unsupported.status_code == httpx.codes.CONFLICT
+    assert invalid.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+    assert {
+        product["id"]: product["quantity"]
+        for product in client.get("/inventory/list").json()["products"]
+    } == {produce: 100, counted: 1}
+
+
+def test_quick_quantity_submits_natively_in_the_prefixed_app(client: TestClient) -> None:
+    """Submit without JavaScript and keep the filtered return view."""
+    product_id = _create_product_through_api(client, "Peas", unit=ProductUnitEnum.BOXES.value)
+    prefix = "/frozen-vault"
+    path = f"{prefix}/web/inventory/{product_id}/quantity"
+    return_to = f"{prefix}/web/inventory?q=peas&limit=20"
+    with TestClient(client.app, root_path=prefix, follow_redirects=False) as prefixed_client:
+        page = prefixed_client.get(return_to)
+        assert f'action="{path}"' in page.text
+        response = prefixed_client.post(path, data={"delta": "1", "return_to": return_to})
+    assert response.status_code == httpx.codes.SEE_OTHER
+    assert response.headers["location"].startswith(f"{return_to}&flash=")
+    assert client.get("/inventory/list").json()["products"][0]["quantity"] == 2
+
+
+def test_concurrent_quantity_decrements_stop_at_one(client: TestClient) -> None:
+    """Two tabs cannot both withdraw the last remaining removable unit."""
+    product_id = _create_product_through_api(client, "Frozen peas", quantity=2)
+    path = f"/web/inventory/{product_id}/quantity"
+
+    def subtract(_: int) -> int:
+        return client.post(path, params={"fragment": 1}, data={"delta": "-1"}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(subtract, range(2)))
+
+    assert sorted(statuses) == [httpx.codes.OK, httpx.codes.CONFLICT]
+    assert client.get("/inventory/list").json()["products"][0]["quantity"] == 1
+
+
 @pytest.mark.parametrize(
     ("method", "suffix"), [("GET", "/edit"), ("POST", ""), ("POST", "/delete")]
 )
